@@ -1,0 +1,2 @@
+t_s,alt_m,p_hpa,temp_c,veg,bui,wat,bare,oth,dom,usi,ndvi,verdict,people,vehicles,danado_pct,aff_m2,diag,alert,sharp,src,sample_pri,sample_score,lat,lon,hum_pct,area_m2,personas_afectadas,perdidas_est,fire_pct,smoke_pct,haze_pct,humidex,stress_idx,colapso_pct,euler,raw,gx,gy,gz,alt_mpu6050
+0.0,250.0,983.6,13.38,0.0,52.4,0.0,45.5,2.0,1,524.17,-1.0,ALTO ESTRÉS URBANO,2,7,32.3,5553,INCENDIO,1,9.6,IMAGEN_ANALISIS_IA,FULL,0.0,0.0,0.0,,17198,7.5,0.0,1.1,0.0,98.17,,75.0,0.0,,,,,,
