@@ -10,7 +10,9 @@ export function exportCSV(): void {
     const s = String(v)
     return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s
   }
-  const csv = [cols.join(',')].concat(rows.map(r => cols.map(c => q(r[c])).join(','))).join('\r\n')
+  const csv = [cols.join(',')].concat(
+    rows.map(r => cols.map(c => q((r as unknown as Record<string, unknown>)[c])).join(',')),
+  ).join('\r\n')
   const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

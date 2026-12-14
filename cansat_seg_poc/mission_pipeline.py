@@ -524,6 +524,17 @@ def build_parser():
                      help="ganancia analógica fija (p. ej. 16) junto con --shutter")
     src.add_argument("--frames", type=int, default=5)
     src.add_argument("--interval", type=float, default=2.0, help="segundos entre frames")
+    src.add_argument("--wait-event", default=None,
+                     help="esperar un evento del UART "
+                          "(despegue/apogeo/aterrizaje) "
+                          "antes de capturar; oculta el arranque de cámara/NPU")
+    src.add_argument("--wait-event-timeout", type=float, default=120.0,
+                     help="segundos máximos a esperar el evento (0 = sin límite)")
+    src.add_argument("--stop-event", default=None,
+                     help="cortar la captura cuando el UART reporte este evento "
+                          "(p. ej. aterrizaje); requiere --uart-state")
+    src.add_argument("--stop-event-extra", type=int, default=2,
+                     help="frames extra a capturar despues de --stop-event")
     src.add_argument("--shuffle", action="store_true", help="muestrear al azar (simulacro)")
     src.add_argument("--seed", type=int, default=42)
 
@@ -1019,10 +1030,43 @@ def main(argv=None):
             cam.start()
         time.sleep(2)
 
+    # ── Disparo por evento (opcional) ───────────────────────────────────
+    # En vuelo, cámara + NPU + modelos ya están cargados. Si se pide
+    # --wait-event despegue, no se empieza a contar el tiempo de misión
+    # hasta que el listener UART vea "# EVENTO DESPEGUE". Así el arranque
+    # (~50 s en la Pi Zero) queda FUERA de la ventana de 100 s.
+    if args.wait_event and args.uart_state:
+        print(f"  [WAIT] esperando evento '{args.wait_event}' en "
+              f"{args.uart_state} ...", flush=True)
+        t_wait = time.time()
+        while True:
+            st = PROTO.read_uart_state(args.uart_state)
+            if st and str(st.get("evento") or "").lower() == str(args.wait_event).lower():
+                print(f"  [WAIT] evento '{args.wait_event}' a los "
+                      f"{time.time() - t_wait:.1f}s", flush=True)
+                break
+            # Si la Pi se encendió recién en apogeo, el evento pudo pasar antes
+            # de que el listener estuviera escuchando. La fase persistente
+            # "descenso" permite arrancar igual sin esperar 30 minutos.
+            if (str(args.wait_event).lower() == "apogeo" and st
+                    and str(st.get("fase") or "").lower() in
+                    ("descenso", "aterrizado")):
+                print("  [WAIT] fase ya en descenso; arranco la captura",
+                      flush=True)
+                break
+            if (args.wait_event_timeout
+                    and (time.time() - t_wait) > args.wait_event_timeout):
+                print(f"  [WAIT] timeout {args.wait_event_timeout:.0f}s; "
+                      "arranco igual", flush=True)
+                break
+            time.sleep(0.2)
+
     # ── Loop ────────────────────────────────────────────────────────────
     t0 = time.time()
     n_pkt = 0
     n_blur = 0
+    capturados = 0
+    stop_after = None
     prev_logits = None
     bmp_fail_streak = 0
     p0_u = None
@@ -1038,6 +1082,22 @@ def main(argv=None):
 
     try:
         for i, (name, path) in enumerate(frames):
+            # Corte por evento (p. ej. aterrizaje): la camara ya esta caliente.
+            # Se exige al menos un frame para no terminar vacio si el evento
+            # ya estaba presente cuando arranco el proceso.
+            if args.stop_event and args.uart_state and capturados > 0:
+                st_evento = PROTO.read_uart_state(args.uart_state)
+                if (st_evento and str(st_evento.get("evento") or "").lower()
+                        == str(args.stop_event).lower()):
+                    if stop_after is None:
+                        stop_after = capturados + max(0, int(args.stop_event_extra))
+                        print(f"  [STOP] evento '{args.stop_event}' detectado; "
+                              f"capturo {args.stop_event_extra} frame(s) mas "
+                              f"y cierro", flush=True)
+                    if capturados >= stop_after:
+                        print(f"  [STOP] fin de captura por '{args.stop_event}'",
+                              flush=True)
+                        break
             t = (time.time() - t0) if args.camera else i * args.interval
             t_frame = time.perf_counter()
             # MPU6050 defaults (sin dato del listener).
@@ -1055,6 +1115,7 @@ def main(argv=None):
             if bgr is None:
                 print(f"  [WARN] No se pudo leer {name}, salteando.")
                 continue
+            capturados += 1
 
             if args.enhance:
                 bgr = enhance_frame(bgr)
@@ -1549,7 +1610,7 @@ def main(argv=None):
                 (f"{pkt_gx:.1f}" if us else ""),
                 (f"{pkt_gy:.1f}" if us else ""),
                 (f"{pkt_gz:.1f}" if us else ""),
-                (f"{pkt_alt:.1f}" if us and "alt_mpu6050" in us else ""),
+                (f"{pkt_alt:.1f}" if pkt_alt is not None else ""),
             ])
             csvf.flush()
 

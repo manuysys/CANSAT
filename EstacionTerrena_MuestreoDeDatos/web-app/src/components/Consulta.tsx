@@ -4,7 +4,7 @@
  * chips de plantillas, dibujo de zona en el mapa y overlay de resultados. */
 import { useState } from 'react'
 import { motion } from 'motion/react'
-import { MapPinned, Search, Trash2 } from 'lucide-react'
+import { MapPinned, Search } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -47,12 +47,8 @@ function totalTexto(c: ConsultaResult | null): string {
 export function Consulta() {
   const consulta = useMission(s => s.consulta)
   const cargando = useMission(s => s.consultaCargando)
-  const zona = useMission(s => s.consultaZona)
-  const dibujando = useMission(s => s.dibujandoZona)
   const setConsulta = useMission(s => s.setConsulta)
   const setCargando = useMission(s => s.setConsultaCargando)
-  const setZona = useMission(s => s.setConsultaZona)
-  const setDibujando = useMission(s => s.setDibujandoZona)
   const select = useMission(s => s.select)
   const [texto, setTexto] = useState(SUGERENCIAS[0])
 
@@ -62,7 +58,7 @@ export function Consulta() {
     setTexto(limpio)
     setCargando(true)
     try {
-      setConsulta(await fetchConsulta(limpio, zona.length >= 3 ? zona : null))
+      setConsulta(await fetchConsulta(limpio, null))
     } catch (e) {
       setConsulta({ consulta: limpio, soportada: false, motivo: `error de red: ${e}` })
     } finally {
@@ -128,39 +124,9 @@ export function Consulta() {
             ))}
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/50 pt-3 text-[11px]">
-            <Button
-              type="button"
-              variant={dibujando ? 'secondary' : 'outline'}
-              size="xs"
-              onClick={() => setDibujando(!dibujando)}
-            >
-              <MapPinned data-icon="inline-start" />
-              {dibujando ? 'Clic en el mapa…' : 'Dibujar zona'}
-            </Button>
-            {zona.length > 0 && (
-              <>
-                <span className="font-mono text-[10.5px] text-muted-foreground">
-                  {zona.length} vértices
-                </span>
-                <Button type="button" variant="ghost" size="xs"
-                        onClick={() => setDibujando(false)}>
-                  Cerrar zona
-                </Button>
-                <Button
-                  type="button" variant="ghost" size="xs"
-                  onClick={() => { setZona([]); setDibujando(false) }}
-                >
-                  <Trash2 data-icon="inline-start" /> Limpiar
-                </Button>
-              </>
-            )}
-            {zona.length < 3 && zona.length > 0 && (
-              <span className="text-[10.5px] text-muted-foreground">
-                (hacen falta ≥ 3 vértices)
-              </span>
-            )}
-          </div>
+          <p className="mt-2 border-t border-border/50 pt-2 font-mono text-[10px] text-muted-foreground/70">
+            Consulta sobre toda la misión. El mapa y la trayectoria GPS están en la pestaña En vivo.
+          </p>
 
           {consulta && (
             <div className="mt-3 border-t border-border/50 pt-3" data-testid="consulta-result">

@@ -1,0 +1,5 @@
+artifacts/modelos/*.onnx filter=lfs diff=lfs merge=lfs -text
+artifacts/modelos/*.pt filter=lfs diff=lfs merge=lfs -text
+artifacts/modelos/*.pb filter=lfs diff=lfs merge=lfs -text
+video_cansat/*.blend filter=lfs diff=lfs merge=lfs -text
+video_cansat/export/*.glb filter=lfs diff=lfs merge=lfs -text

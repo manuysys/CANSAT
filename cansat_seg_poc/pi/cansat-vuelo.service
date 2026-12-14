@@ -8,7 +8,7 @@
 Description=CanSat LB135 - vuelo autonomo (captura + IA + telemetria)
 Documentation=file:/home/pi/cansat_seg_poc/pi/guia_pi.md
 After=multi-user.target
-Wants=network-online.target
+# Sin WiFi en vuelo: no esperar network-online (retrasaría la cámara).
 
 [Service]
 Type=oneshot
@@ -18,6 +18,13 @@ WorkingDirectory=/home/pi/cansat_seg_poc
 # FRAMES=1000: graba hasta que se corte la energía (la telemetría se flushea
 # por frame). Para pruebas: override con `systemctl edit` (ver guía).
 Environment=FRAMES=1000
+# La Pi se enciende en el despegue; precalienta cámara/NPU y recién empieza a
+# capturar cuando el firmware reporta APOGEO. Corta con ATERRIZAJE.
+Environment=WAIT_EVENT=apogeo
+Environment=WAIT_EVENT_TIMEOUT=1800
+Environment=STOP_EVENT=aterrizaje
+Environment=STOP_EVENT_EXTRA=2
+Environment=INTERVAL=2
 ExecStart=/home/pi/cansat_seg_poc/pi/run_flight.sh
 # El vuelo dura lo que dure: sin timeout de arranque (el default de 90 s lo
 # mataría a mitad de vuelo).

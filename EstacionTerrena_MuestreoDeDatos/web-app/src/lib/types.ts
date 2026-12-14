@@ -11,7 +11,7 @@ export type SamplePri = 'HIGH' | 'MEDIUM' | 'LOW'
  *   día se quieren ofrecer, ampliar acá Y en vocab.ts IMG_TABS, y actualizar
  *   smoke-v4.mjs (hoy espera 4 tabs en cap_0000 y 2 en cap_0001). */
 export type ImgKey = 'vis' | 'ens_seg' | 'enhanced' | 'high_res'
-export type ViewId = 'vuelo' | 'post' | 'informe'
+export type ViewId = 'vivo' | 'vuelo' | 'post' | 'informe' | 'validacion'
 export type SortKey = 't_s' | 'alt_m' | 'danado_pct' | 'sample_score'
 
 export interface FrameFiles {
@@ -52,6 +52,10 @@ export interface Frame {
   src: string
   sample_pri: SamplePri | string | null
   sample_score: number | null
+  /* Evidencias asociadas al frame (las completa el server con el contrato v3). */
+  files?: FrameFiles | null
+  /* Índice original en la telemetría (se completa al aplicar el payload). */
+  _idx?: number | null
   /* Extensiones DPD */
   lat?: number | null
   lon?: number | null
@@ -70,6 +74,14 @@ export interface Frame {
   colapso_pct?: number | null
   /* Euler (roll/pitch/yaw en grados) del MPU6050 integrado. */
   euler?: { roll: number | null; pitch: number | null; yaw: number | null } | null
+  /* MPU6050 crudo: giro (°/s) y altitud propia del sensor, cuando el
+     firmware los incluye en el CSV. */
+  gx?: number | null
+  gy?: number | null
+  gz?: number | null
+  alt_mpu6050?: number | null
+  /* Último evento de vuelo incluido por el firmware (apogeo, etc.). */
+  evento?: string | null
 }
 
 /** Un frame del JSONL: campos que no están en el CSV. */
@@ -196,4 +208,139 @@ export interface ConsultaResult {
   fuente_personas?: string
   nota_personas?: string
   error?: string
+}
+
+/* Consola de enlace en vivo (pi/web_telemetry.py vía /api/live). */
+
+export interface LiveEuler {
+  roll?: number | null
+  pitch?: number | null
+  yaw?: number | null
+}
+
+export interface LiveData {
+  n?: number
+  pkt?: number
+  t_s?: number | null
+  alt_m?: number | null
+  p_hPa?: number | null
+  temp_C?: number | null
+  hum_pct?: number | null
+  lat?: number | null
+  lon?: number | null
+  rssi?: number | null
+  snr?: number | null
+  vbat?: number | null
+  /* Fuente de energía declarada por el firmware: "usb" evita mostrar una
+     batería falsa; "battery" habilita el voltaje. */
+  vbat_src?: string | null
+  /* Fase de vuelo declarada (pre/ascenso/descenso/aterrizado). */
+  fase?: string | null
+  /* Modo y estado de preparación declarados por el TX por LoRa. */
+  modo?: string | null
+  preparado?: number | null
+  preheat?: number | null
+  listo?: number | null
+  /* 1 = GPS/BME/MPU inicializados y detector armado. */
+  sensores?: number | null
+  /* 1 = carga/Pi encendidos; 0 = apagado por timeout o comando. */
+  power?: number | null
+  /* 1 = switch de 5 V de la Pi encendido; 0 = apagado. */
+  pi_power?: number | null
+  /* Antigüedad del último paquete LB135 según la consola de enlace. */
+  age_s?: number | null
+  gx?: number | null
+  gy?: number | null
+  gz?: number | null
+  euler?: LiveEuler | string | null
+  gps_fix?: boolean | null
+  personas?: number | null
+  vehiculos?: number | null
+  vcode?: number | string | null
+  alert?: number | null
+  danado_pct?: number | null
+  checksum_ok?: boolean | null
+  rx_wall?: string | null
+}
+
+export interface LiveEvent {
+  evento: string
+  t_ms?: number | null
+  rx_wall?: string | null
+}
+
+export interface LiveStatus {
+  ok: boolean
+  port?: string
+  baud?: number
+  connected?: boolean
+  error?: string | null
+  has_data?: boolean
+  pkt?: number | null
+  rssi?: number | null
+  snr?: number | null
+  vbat?: number | null
+  vbat_src?: string | null
+  fase?: string | null
+  modo?: string | null
+  preparado?: number | null
+  preheat?: number | null
+  listo?: number | null
+  sensores?: number | null
+  power?: number | null
+  pi_power?: number | null
+  /* Último ACK y su antigüedad: confirman el comando, no sólo que se envió. */
+  ack?: string | null
+  ack_n?: number | null
+  ack_age_s?: number | null
+  /* Antigüedad del último LB135; null si todavía no hay paquetes. */
+  age_s?: number | null
+  gps_fix?: boolean | null
+  count?: number
+  lineas?: number
+  evento?: LiveEvent | null
+}
+
+export interface LiveTelemetryResponse {
+  ok: boolean
+  data?: LiveData | null
+  error?: string
+}
+
+/** Estado del listener UART de la Pi (servidor_vivo.py /status). */
+export interface PiUartStatus {
+  vbat_v?: number | null
+  /* "usb" | "battery" | "unknown"; null si el firmware no lo declara. */
+  vbat_src?: string | null
+  /* Fase de vuelo declarada por el firmware. */
+  fase?: string | null
+  gps_fix?: boolean | null
+  gps_n?: number | null
+  evento?: string | null
+  evento_ms?: number | null
+  gx?: number | null
+  gy?: number | null
+  gz?: number | null
+  euler?: LiveEuler | string | null
+  rx_wall?: string | null
+}
+
+export interface PiStatus {
+  ok: boolean
+  error?: string
+  dir?: string
+  n_frames?: number
+  uart?: PiUartStatus | null
+}
+
+export interface GalleryItem {
+  src: string
+  titulo: string
+  categoria: string
+  descripcion: string
+}
+
+export interface GalleryPayload {
+  ok: boolean
+  items: GalleryItem[]
 }

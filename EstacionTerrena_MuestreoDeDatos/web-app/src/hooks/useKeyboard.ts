@@ -1,5 +1,5 @@
 /* Atajos globales: ↑↓ navegar · ←→ frame ant./sig. · Enter detalle · A alertas ·
-   H solo HIGH · / buscar · E exportar · R sync · P auto · 1-2-3-i vistas · Esc cerrar.
+   H solo HIGH · / buscar · E exportar · R sync · P auto · 1-4-i vistas · Esc cerrar.
    Con Ctrl/Alt/Meta NO se dispara nada (antes Ctrl+R emitía el sync y además
    recargaba el navegador; Ctrl+P/E secuestraban imprimir y exportar). */
 import { useEffect } from 'react'
@@ -60,9 +60,11 @@ export function useKeyboard(): void {
       if (k === 'e') { exportCSV(); return }
       if (k === 'r') { window.dispatchEvent(new CustomEvent('lb135-sync')); return }
       if (k === 'p') { st.setAuto(!st.auto); return }
-      if (k === '1') st.setView('vuelo')
-      if (k === '2') st.setView('post')
-      if (k === '3' || k === 'i') st.setView('informe')
+      if (k === '1') st.setView('vivo')
+      if (k === '2') st.setView('vuelo')
+      if (k === '3') st.setView('post')
+      if (k === '4' || k === 'i') st.setView('informe')
+      if (k === '5') st.setView('validacion')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

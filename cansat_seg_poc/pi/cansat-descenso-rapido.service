@@ -1,0 +1,88 @@
+# Captura rápida de fotos durante el descenso, SIN IA a bordo.
+# La Pi se enciende con PREPARAR LANZAMIENTO (precalentamiento en el pad); este
+# servicio espera APOGEO y saca una foto cada INTERVAL segundos hasta
+# ATERRIZAJE (o hasta los topes de seguridad).
+# La IA pesada se corre después en la PC (post_flight.py/demo_mision.py).
+#
+# Instalar (elegir este O cansat-vuelo/cansat-fotos/cansat-despliegue, nunca dos):
+#   chmod +x /home/pi/cansat_seg_poc/pi/captura_rapida.py
+#   sudo cp /home/pi/cansat_seg_poc/pi/cansat-descenso-rapido.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl disable --now cansat-vuelo cansat-fotos cansat-despliegue
+#   sudo systemctl enable --now cansat-descenso-rapido
+#
+# Prueba de banco (NO espera apogeo, 1 frame, salida temporal):
+#   cd /home/pi/cansat_seg_poc
+#   venv/bin/python pi/captura_rapida.py --no-wait --max-frames 1 \
+#       --no-listener --out-base /tmp/cansat_prueba
+#
+# Documentación: docs/CAPTURA-DESCENSO-RAPIDO.md
+# No habilitar junto con cansat-fotos/cansat-vuelo/cansat-despliegue:
+# comparten la cámara IMX500.
+[Unit]
+Description=CanSat LB135 - captura rapida de descenso (sin IA)
+Documentation=file:/home/pi/cansat_seg_poc/docs/CAPTURA-DESCENSO-RAPIDO.md
+# Arrancar temprano: el servicio no necesita WiFi ni multi-user. Esperar a
+# NetworkManager/cloud-init retrasaba la cámara ~4 minutos en la Pi Zero.
+After=local-fs.target
+# No se declara Conflicts= a propósito: si otro servicio tiene la cámara,
+# captura_rapida.py falla con un mensaje claro en vez de matarlo. El
+# instalador deshabilita los otros servicios antes de habilitar este.
+
+[Service]
+# simple + Restart=always: después de una prueba completa (o un timeout) el
+# servicio vuelve a esperar apogeo sin que haya que reiniciar la Pi. Así se
+# puede probar a mano y después preparar el lanzamiento real.
+Type=simple
+Restart=always
+RestartSec=5
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/cansat_seg_poc
+Environment=PYTHONUNBUFFERED=1
+# Eventos del firmware de vuelo (líneas debug de la Heltec por /dev/serial0).
+Environment=WAIT_EVENT=apogeo
+Environment=WAIT_EVENT_TIMEOUT=1800
+Environment=STOP_EVENT=aterrizaje
+Environment=STOP_EVENT_EXTRA=0
+# Cadencia y topes de seguridad. 150 frames a 2 s = 300 s, más que suficiente
+# para el descenso (~100 s); si el evento ATERRIZAJE no llega, corta solo.
+Environment=INTERVAL=2
+Environment=FRAMES=150
+Environment=MAX_SECONDS=300
+# Tope duro independiente del evento ATERRIZAJE: si el enlace se pierde y el
+# evento no llega, la cámara corta igual. También corta si el UART queda
+# congelado más de 30 s.
+Environment=MAX_AFTER_APOGEE=180
+Environment=STOP_STATE_AGE=30
+# Marcar (nunca borrar) fotos dudosas para que el post-vuelo no gaste IA.
+Environment=SHARP_MIN=20
+Environment=GYRO_MAX_DPS=250
+# 0 = no cortar la captura sólo porque el terreno se parece entre frames.
+# El aterrizaje se detecta por el evento UART; este modo no hace IA a bordo.
+Environment=SAME_POSITION_FRAMES=0
+# Abre/verifica la cámara una vez al arrancar, antes de esperar apogeo.
+Environment=WARMUP=1
+Environment=OUT_BASE=/home/pi/vuelos
+# 2028x1520 (mitad del sensor) prioriza cantidad de fotos. Para máxima
+# resolución, subir a 4056x3040 (más lento por frame).
+Environment=WIDTH=2028
+Environment=HEIGHT=1520
+Environment=QUALITY=90
+# 1 ms: captura inmediata. Si el color/AWB sale raro, subir a 300-1000.
+Environment=TIMEOUT_MS=1
+# Alguna captura puede tardar >12 s en la Pi Zero; no perder el frame.
+Environment=CAPTURE_TIMEOUT=20
+# Misma exposición que el vuelo con IA para reducir motion blur.
+Environment=SHUTTER=8000
+Environment=GAIN=16
+Environment=MIN_FREE_MB=200
+ExecStart=/home/pi/cansat_seg_poc/venv/bin/python /home/pi/cansat_seg_poc/pi/captura_rapida.py
+# Puede esperar apogeo hasta 30 min; no matar a los 90 s.
+TimeoutStartSec=infinity
+TimeoutStopSec=20
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=basic.target

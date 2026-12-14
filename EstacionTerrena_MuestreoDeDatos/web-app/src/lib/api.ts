@@ -1,10 +1,59 @@
 /* Capa de red: misma API de web_server.py, sin cambios. */
-import type { ConsultaResult, GradcamModelo, GradcamResult, MissionPayload, SamplesPayload } from './types'
+import type { ConsultaResult, GalleryPayload, GradcamModelo, GradcamResult, LiveStatus, LiveTelemetryResponse, MissionPayload, PiStatus, SamplesPayload } from './types'
 
 export async function fetchMission(signal?: AbortSignal): Promise<MissionPayload> {
   const res = await fetch('/api/mission', { cache: 'no-store', signal })
   if (!res.ok) throw new Error('HTTP ' + res.status)
   return (await res.json()) as MissionPayload
+}
+
+/** Última telemetría cruda de la consola de enlace (RX LoRa). */
+export async function fetchLive(signal?: AbortSignal): Promise<LiveTelemetryResponse> {
+  const res = await fetch('/api/live?t=' + Date.now(), { cache: 'no-store', signal })
+  if (!res.ok) throw new Error('HTTP ' + res.status)
+  return (await res.json()) as LiveTelemetryResponse
+}
+
+/** Estado del puerto serie / enlace de la consola en vivo. */
+export async function fetchLiveStatus(signal?: AbortSignal): Promise<LiveStatus> {
+  const res = await fetch('/api/live/status?t=' + Date.now(), { cache: 'no-store', signal })
+  if (!res.ok) throw new Error('HTTP ' + res.status)
+  return (await res.json()) as LiveStatus
+}
+
+/** Envía un comando al RX (USB) que lo repite por LoRa al TX. */
+export async function sendLiveCommand(command: string): Promise<{
+  ok: boolean
+  command?: string
+  detail?: string
+  error?: string
+}> {
+  const res = await fetch('/api/live/command', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ command }),
+  })
+  const body = await res.json().catch(() => ({})) as {
+    ok?: boolean; command?: string; detail?: string; error?: string
+  }
+  if (!res.ok || !body.ok) {
+    throw new Error(body.error || `HTTP ${res.status}`)
+  }
+  return { ok: true, ...body }
+}
+
+/** Estado de la Pi (batería real por UART y fix GPS). */
+export async function fetchPiStatus(signal?: AbortSignal): Promise<PiStatus> {
+  const res = await fetch('/api/pi/status?t=' + Date.now(), { cache: 'no-store', signal })
+  if (!res.ok) throw new Error('HTTP ' + res.status)
+  return (await res.json()) as PiStatus
+}
+
+/** Galería de validación de las IAs (imágenes del repo de vuelo). */
+export async function fetchGallery(signal?: AbortSignal): Promise<GalleryPayload> {
+  const res = await fetch('/api/ai-gallery', { cache: 'no-store', signal })
+  if (!res.ok) throw new Error('HTTP ' + res.status)
+  return (await res.json()) as GalleryPayload
 }
 
 /** Campos por frame que sólo viven en el JSONL (incertidumbre, tiempos, nodata)

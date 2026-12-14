@@ -1,0 +1,50 @@
+USB Ethernet gadget para la Raspberry Pi Zero (sin WiFi)
+=========================================================
+
+Que hace: la Pi se presenta como una placa de red USB. La PC la ve
+como "USB Ethernet/RNDIS Gadget" y se entra por SSH a 192.168.7.2,
+sin depender del WiFi.
+
+Requisitos:
+- Lector de microSD en esta PC.
+- Cable USB de DATOS (no solo carga) para el puerto USB/OTG de la Pi
+  (el que esta mas cerca del HDMI; NO el PWR IN).
+
+Pasos en una PC con Windows:
+1. Inserta la microSD de la Pi.
+2. Abri PowerShell en esta carpeta y ejecuta:
+     powershell -ExecutionPolicy Bypass -File .\preparar_sd.ps1
+   Si no encuentra la unidad, te pide la letra de la particion bootfs.
+3. Cuando diga LISTO, expulsa la SD y ponela en la Pi.
+
+Pasos en una PC con Linux (Ubuntu/Debian):
+1. Copia esta carpeta a la PC Linux e inserta la microSD.
+2. Abri una terminal en la carpeta y ejecuta:
+     sudo bash preparar_sd.sh
+   Si no encuentra bootfs, te muestra las particiones y te pide el
+   dispositivo (ej. /dev/sdb1).
+3. Cuando diga LISTO, expulsa la SD y ponela en la Pi.
+
+Pasos con la Pi:
+4. Conecta el cable de datos al puerto USB/OTG de la Pi y a la PC.
+   Ese mismo puerto alimenta la Pi.
+5. Espera 1-2 minutos. La Pi se reinicia sola una vez (es normal:
+   aplica la configuracion y vuelve a arrancar).
+6. En Windows aparece una placa de red nueva. Asignale IP fija:
+     IP:       192.168.7.1
+     Mascara:  255.255.255.0
+     Gateway:  (vacio)
+   (Panel de control > Redes > Cambiar configuracion del adaptador >
+    clic derecho en la placa nueva > Propiedades > IPv4)
+7. Proba:
+     ping 192.168.7.2
+     ssh pi@192.168.7.2
+
+Si la placa no aparece:
+- Revisa el Administrador de dispositivos por "RNDIS" o un dispositivo
+  desconocido; actualiza el driver eligiendo "USB RNDIS Adapter".
+- Verifica que el cable este en el puerto USB/OTG (no PWR IN) y que
+  sea de datos.
+
+Para volver atras: en la SD quedaron config.txt.bak-* y cmdline.txt.bak-*.
+El log del script queda en la SD como setup-usb.log.

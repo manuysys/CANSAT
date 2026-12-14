@@ -1,0 +1,36 @@
+# Captura automatica de descenso, SIN WiFi.
+# Precalienta camara/NPU, espera el evento APOGEO del MPU/BME y captura cada
+# INTERVAL segundos hasta el evento ATERRIZAJE (con FRAMES como tope).
+#
+# Instalar en la Pi:
+#   chmod +x /home/pi/cansat_seg_poc/pi/captura_despliegue.sh
+#   sudo cp /home/pi/cansat_seg_poc/pi/cansat-despliegue.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable cansat-despliegue
+#
+# No habilitar junto con cansat-fotos/cansat-vuelo: comparten la camara.
+[Unit]
+Description=CanSat LB135 - captura automatica por despliegue
+After=multi-user.target
+
+[Service]
+Type=oneshot
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/cansat_seg_poc
+Environment=FRAMES=120
+Environment=INTERVAL=2
+Environment=WAIT_EVENT=apogeo
+Environment=WAIT_EVENT_TIMEOUT=1800
+Environment=STOP_EVENT=aterrizaje
+Environment=STOP_EVENT_EXTRA=2
+ExecStart=/home/pi/cansat_seg_poc/pi/captura_despliegue.sh
+# El vuelo puede tardar; no matar a los 90 s.
+TimeoutStartSec=infinity
+RemainAfterExit=yes
+StandardOutput=journal
+StandardError=journal
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

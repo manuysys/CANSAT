@@ -1,0 +1,30 @@
+# Captura de fotos de tierra al arrancar, SIN WiFi.
+# Instalar en la Pi:
+#   chmod +x /home/pi/cansat_seg_poc/pi/captura_tierra_auto.sh
+#   sudo cp /home/pi/cansat_seg_poc/pi/cansat-fotos.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable cansat-fotos
+#
+# Para probar sin reiniciar:
+#   sudo systemctl start cansat-fotos
+#   journalctl -u cansat-fotos -f
+[Unit]
+Description=CanSat LB135 - fotos de tierra automaticas
+After=multi-user.target
+
+[Service]
+Type=oneshot
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/cansat_seg_poc
+Environment=DELAY=25
+Environment=FRAMES=3
+ExecStart=/home/pi/cansat_seg_poc/pi/captura_tierra_auto.sh
+TimeoutStartSec=300
+RemainAfterExit=yes
+StandardOutput=journal
+StandardError=journal
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

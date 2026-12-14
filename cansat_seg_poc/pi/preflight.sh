@@ -38,7 +38,7 @@ if timeout 90 rpicam-still -n -t 500 \
         -o /tmp/preflight_cam.jpg >/dev/null 2>&1 && [ -s /tmp/preflight_cam.jpg ]; then
     ok "cámara IMX500 + NPU (foto de prueba)"
 else
-    fail "cámara/NPU no respondió (revisar flex CSI)"
+    fail "cámara/NPU no respondió (revisar flex CSI o cerrar camara_en_vivo.py)"
 fi
 
 # ── 3. UART con la Heltec (8 s) ────────────────────────────────────────

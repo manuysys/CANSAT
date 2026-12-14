@@ -12,6 +12,7 @@ import { useTilt } from '@/hooks/useTilt'
 import { descargarPoster } from '@/lib/poster'
 import { useMission } from '@/store/mission'
 import { imgURL } from '@/lib/api'
+import { displayAltitude } from '@/lib/altitude'
 import { mean, num } from '@/lib/format'
 import { verdictClass, verdictColor } from '@/lib/vocab'
 import type { Frame, ImgKey } from '@/lib/types'
@@ -38,6 +39,7 @@ function Gallery({ title, hint, items, bucket }: {
   const setView = useMission(s => s.setView)
   const selected = useMission(s => s.selected)
   if (!items.length) return null
+  const sorted = [...items].sort((a, b) => (Number(a.t_s) || 0) - (Number(b.t_s) || 0))
   return (
     <motion.div
       initial={{ opacity: 0, y: 16 }}
@@ -51,7 +53,7 @@ function Gallery({ title, hint, items, bucket }: {
           <span className="font-mono text-[10.5px] text-muted-foreground/70">{hint}</span>
         </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 p-4">
-        {items.map(f => (
+        {sorted.map(f => (
           <motion.figure
             key={f.src}
             whileHover={{ y: -3 }}
@@ -76,10 +78,59 @@ function Gallery({ title, hint, items, bucket }: {
   )
 }
 
+function MaskGallery({ items }: { items: Frame[] }) {
+  const select = useMission(s => s.select)
+  const setView = useMission(s => s.setView)
+  if (!items.length) return null
+  const sorted = [...items].sort((a, b) => (Number(a.t_s) || 0) - (Number(b.t_s) || 0))
+  return (
+    <Card className="border-border/60 bg-card/60">
+      <div className="flex items-center justify-between border-b border-border/50 px-5 py-2.5">
+        <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          <Scramble text="Máscaras IA de daño" />
+        </h2>
+        <span className="font-mono text-[10.5px] text-muted-foreground/70">
+          {items.length} frames · post-vuelo
+        </span>
+      </div>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 p-4">
+        {sorted.map(f => (
+          <figure
+            key={f.src}
+            role="button"
+            tabIndex={0}
+            className="cursor-pointer overflow-hidden rounded-xl border border-border/60 bg-secondary/30 transition-shadow hover:shadow-[0_0_22px_-8px_rgba(61,220,132,.35)]"
+            onClick={() => { setView('vuelo'); select(f.src, 'vis') }}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setView('vuelo'); select(f.src, 'vis') } }}
+            title={`${f.src} · daño ${num(f.danado_pct, 1)}%`}
+          >
+            <img
+              src={imgURL(f.files?.masks_dano2) ?? undefined}
+              alt={`Máscara de daño de ${f.src}`}
+              loading="lazy"
+              className="h-[100px] w-full bg-black object-contain"
+            />
+            <figcaption className="truncate border-t border-border/50 bg-[#121a24] px-2 py-1 font-mono text-[10px] text-muted-foreground">
+              {f.src} · daño {num(f.danado_pct, 1)}%
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
 export function PostView() {
   const frames = useMission(s => s.frames)
   const summary = useMission(s => s.summary)
+  const p0 = useMission(s => s.p0_hPa)
   const select = useMission(s => s.select)
+
+  const altValues = frames
+    .map(f => displayAltitude(f, p0))
+    .filter((v): v is number => v != null)
+  const altMax = altValues.length ? Math.max(...altValues) : summary?.alt_max_m
+  const altMin = altValues.length ? Math.min(...altValues) : summary?.alt_min_m
 
   const verd = useMemo(() => {
     const src = summary?.veredictos ?? {}
@@ -93,6 +144,8 @@ export function PostView() {
 
   const galEnh = frames.filter(f => f.files?.enhanced)
   const galEns = frames.filter(f => f.files?.ens_seg)
+  const galMask = frames.filter(f => f.files?.masks_dano2)
+  const allSinIA = entries.length === 1 && entries[0][0] === 'SIN IA' && galMask.length > 0
 
   if (!summary && !galEnh.length && !galEns.length) {
     return (
@@ -109,8 +162,8 @@ export function PostView() {
   const perd = summary?.perdidas
   const stats: Array<[string, string, string]> = summary ? [
     ['Frames', num(summary.n_frames, 0), 'procesados a bordo'],
-    ['Altitud máx.', num(summary.alt_max_m, 1, ' m'), 'liberación / apogeo'],
-    ['Altitud mín.', num(summary.alt_min_m, 1, ' m'), 'fin del descenso'],
+    ['Altitud máx.', num(altMax, 1, ' m'), 'liberación / apogeo'],
+    ['Altitud mín.', num(altMin, 1, ' m'), 'fin del descenso'],
     ['Personas', num(summary.personas_total, 0), 'detecciones a bordo'],
     ['Vehículos', num(summary.vehiculos_total, 0), 'detecciones a bordo'],
     ['Daño prom.', num(summary.danado_pct_prom, 1, ' %'), 'consenso de modelos'],
@@ -246,10 +299,18 @@ export function PostView() {
         </Card>
       </motion.div>
 
+      {allSinIA && (
+        <p className="rounded-xl border border-[#5aa9e6]/30 bg-[#5aa9e6]/5 px-4 py-2.5 text-[11.5px] leading-relaxed text-[#a8d4f5]">
+          El clasificador cualitativo no emitió un veredicto, pero la IA post-vuelo sí generó
+          máscaras de daño y porcentajes por frame. Están abajo y también se pueden superponer
+          en el detalle de cada foto.
+        </p>
+      )}
+      <MaskGallery items={galMask} />
       <Gallery title="Galería mejorada" hint="EDSR · click abre el detalle" items={galEnh} bucket="enhanced" />
       <Gallery title="Overlays ensemble" hint="segmentación post-vuelo · click abre el detalle" items={galEns} bucket="ens_seg" />
-      {!galEnh.length && !galEns.length && (
-        <EmptyState icon={Images} title="Sin galerías post-vuelo para esta misión." hint="Cuando el pipeline genere EDSR o ens_seg, aparecen como miniaturas clickeables." />
+      {!galEnh.length && !galEns.length && !galMask.length && (
+        <EmptyState icon={Images} title="Sin galerías post-vuelo para esta misión." hint="Cuando el pipeline genere EDSR, ens_seg o máscaras, aparecen como miniaturas clickeables." />
       )}
       <p className="text-center font-mono text-[10.5px] text-muted-foreground/60">
         {frames.length} frames en memoria · veredicto dominante: {entries.slice().sort((a, b) => Number(b[1]) - Number(a[1]))[0]?.[0] ?? '—'}

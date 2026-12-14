@@ -28,6 +28,11 @@ para que el armado físico no introduzca fallas nuevas.
 
 - [ ] Step-up sostiene **≥4.8 V con la Pi arrancando** (pico ~0.5 A) y la
       Heltec transmitiendo: medir con multímetro en el riel de 5 V.
+- [ ] Verificar si el step-up tiene **EN**: no conectarlo a `Ve` sin revisar
+      polaridad. `Ve` es 3,3 V activo BAJO; muchos EN son activos ALTOS.
+      Usar GPIO separado o inversor si hace falta.
+- [ ] El step-up debe ser de **1 A o más**; los módulos de 2 W/480 mA son
+      insuficientes para Pi + cámara.
 - [ ] Capacitor **470 µF + 100 nF** junto al pin 5V de la Pi (si no está en la
       PCB, agregarlo antes de volar).
 - [ ] Polyfuse/protección de polaridad si se alimenta por el pin 5V del GPIO.

@@ -1,33 +1,18 @@
 /* Estación Terrena LB135 — composición de vistas con crossfade de 200 ms,
-   fondo ambiental, cutscene de arranque y hero 3D en la vista Vuelo. */
-import { lazy, Suspense, useEffect, useState } from 'react'
+   fondo ambiental, cutscene de arranque y hero 3D en la vista En vivo. */
+import { lazy, Suspense, useEffect } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Backdrop } from '@/components/Backdrop'
 import { Cutscene, cutscenePending } from '@/components/Cutscene'
 import { TopBar } from '@/components/TopBar'
+import { LiveView } from '@/components/LiveView'
+import { LastFrameSpotlight } from '@/components/LastFrameSpotlight'
 import { Narrative } from '@/components/Narrative'
 import { Kpis } from '@/components/Kpis'
 import { DamageChart } from '@/components/DamageChart'
 import { Corridor } from '@/components/Corridor'
 
-/* three.js vive en un chunk async: el dashboard pinta antes que el 3D. */
-const DescentScene = lazy(() =>
-  import('@/components/scene/DescentScene').then(m => ({ default: m.DescentScene })),
-)
-
-function SceneFallback() {
-  return (
-    <div className="flex h-[402px] animate-pulse flex-col overflow-hidden rounded-xl border border-border/60 bg-card/40 md:h-[462px]">
-      <div className="border-b border-border/50 px-5 py-2.5">
-        <div className="h-3 w-48 rounded bg-muted/40" />
-      </div>
-      <div className="grid flex-1 place-items-center font-mono text-[10.5px] text-muted-foreground/60">
-        cargando motor 3d…
-      </div>
-    </div>
-  )
-}
 import { Detail } from '@/components/Detail'
 import { Alerts } from '@/components/Alerts'
 import { Timeline } from '@/components/Timeline'
@@ -36,9 +21,9 @@ import { Jurado } from '@/components/Jurado'
 import { Scrubber } from '@/components/Scrubber'
 import { AltProfile } from '@/components/AltProfile'
 import { Bitacora } from '@/components/Bitacora'
-import { MapOffline } from '@/components/MapOffline'
 import { Consulta } from '@/components/Consulta'
 import { Sampling } from '@/components/Sampling'
+import { ValidacionView } from '@/components/ValidacionView'
 
 const PostView = lazy(() => import('@/components/PostView').then(m => ({ default: m.PostView })))
 const ReportView = lazy(() => import('@/components/ReportView').then(m => ({ default: m.ReportView })))
@@ -72,31 +57,14 @@ function TourBoot() {
 }
 
 function VueloView() {
-  const [sceneReady, setSceneReady] = useState(() => !cutscenePending())
-  useEffect(() => {
-    if (sceneReady) return
-    const onDone = () => setSceneReady(true)
-    window.addEventListener('lb135-cutscene-done', onDone, { once: true })
-    return () => window.removeEventListener('lb135-cutscene-done', onDone)
-  }, [sceneReady])
-
   return (
     <div className="mission-page flex flex-col gap-5">
-      <div className="mission-hero grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(390px,.75fr)]">
-        {sceneReady ? (
-          <Suspense fallback={<SceneFallback />}>
-            <DescentScene />
-          </Suspense>
-        ) : (
-          <SceneFallback />
-        )}
-        <div className="flex min-w-0 flex-col gap-4">
-          <Narrative />
-          <Kpis className="grid-cols-2 md:grid-cols-3 xl:grid-cols-2" />
-        </div>
+      <div className="mission-hero flex flex-col gap-4">
+        <Narrative />
+        <Kpis />
       </div>
       <div className="mission-section-heading">
-        <div><span>02 / timeline</span><h2>La historia del descenso</h2></div>
+        <div><span>01 / timeline</span><h2>La historia del descenso</h2></div>
         <p>Daño estimado por altitud y momento de captura · perfil físico gemelo</p>
       </div>
       <div className="grid gap-4 xl:grid-cols-2">
@@ -105,16 +73,16 @@ function VueloView() {
       </div>
       <Scrubber />
       <div className="mission-section-heading mt-2">
-        <div><span>03 / muestreo y posición</span><h2>Muestreo adaptativo y trayectoria</h2></div>
-        <p>Qué decidió el sampler a bordo, con qué señal, y dónde pasó cada frame</p>
+        <div><span>02 / muestreo</span><h2>Muestreo adaptativo</h2></div>
+        <p>Qué decidió el sampler a bordo y con qué señal · la posición vive en En vivo</p>
       </div>
       <Sampling />
-      <MapOffline />
       <Consulta />
       <div className="mission-section-heading mt-2">
         <div><span>03 / evidencia</span><h2>Explorador de misión</h2></div>
         <p>Selecciona un frame para abrir toda su evidencia</p>
       </div>
+      <LastFrameSpotlight />
       <div className="mission-explorer grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="h-[480px] min-h-0"><Corridor /></div>
         <div className="h-[480px] min-h-0"><Alerts /></div>
@@ -149,6 +117,7 @@ export default function App() {
             exit={{ opacity: 0, y: -6, filter: 'blur(6px)' }}
             transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
           >
+            {view === 'vivo' && <LiveView />}
             {view === 'vuelo' && <VueloView />}
             {view === 'post' && (
               <Suspense fallback={<div className="h-[60vh] animate-pulse rounded-xl bg-card/40" />}>
@@ -160,6 +129,7 @@ export default function App() {
                 <ReportView />
               </Suspense>
             )}
+            {view === 'validacion' && <ValidacionView />}
           </motion.div>
         </AnimatePresence>
       </main>

@@ -264,6 +264,8 @@ def main(argv=None) -> int:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     ap.add_argument("--frames", required=True, help="carpeta con los frames del vuelo")
     ap.add_argument("--n", type=int, default=12, help="cantidad de frames a procesar")
+    ap.add_argument("--entrega", default="entrega",
+                    help="carpeta de salida del post-vuelo (default: entrega)")
     ap.add_argument("--telemetry", default=TELEMETRY_CSV,
                     help="CSV del pipeline (default: el del contrato)")
     ap.add_argument("--b5", action="store_true",
@@ -290,6 +292,9 @@ def main(argv=None) -> int:
                          "(el --enhance estaba hardcodeado y no se podía apagar)")
     ap.add_argument("--no-pipeline", action="store_true",
                     help="no re-correr mission_pipeline.py (usar el CSV que ya existe)")
+    ap.add_argument("--skip-unusable", action="store_true",
+                    help="no procesar con IA los frames marcados usable=0 por "
+                         "captura_rapida (los archivos se conservan)")
     ap.add_argument("--moe-gate", default="outputs/moe_gate.json",
                     help="gate del MoE de daño (V11 4.2); si no existe, se usa "
                          "el max de los expertos como antes")
@@ -313,7 +318,8 @@ def main(argv=None) -> int:
         print(f"[ERROR] No existe la carpeta de frames: {frames_dir}")
         return 1
 
-    entrega = Path("entrega")
+    entrega = Path(args.entrega)
+    entrega.mkdir(parents=True, exist_ok=True)
     enh_dir = entrega / "enhanced"
     enh_dir.mkdir(parents=True, exist_ok=True)
     # Máscaras de clase (consulta terrestre). Se limpia el directorio: si el
@@ -344,15 +350,37 @@ def main(argv=None) -> int:
     if not rows:
         print(f"[ERROR] {args.telemetry} existe pero no tiene filas.")
         return 1
+    if args.skip_unusable:
+        antes = len(rows)
+        rows = [
+            r for r in rows
+            if str(r.get("usable", "")).strip() not in {"0", "0.0", "false", "False"}
+        ]
+        print(f"      {antes} frames; {len(rows)} aptos para IA "
+              f"({antes - len(rows)} marcados usable=0, archivos conservados).")
+        if not rows:
+            print("[WARN] todas las fotos quedaron marcadas como no usables; "
+                  "no se corre IA (los archivos se conservan).")
+            return 0
     print(f"      {len(rows)} frames de telemetría.")
 
     # ── [2/5] Mapa de corredor ──────────────────────────────────────────
     print("[2/5] Mapa de corredor...")
-    subprocess.run([sys.executable, "corridor_map.py", "--csv", args.telemetry],
-                   check=False)
+    # La evidencia suele estar al lado de full_res (mission/vis). Antes se
+    # llamaba sin --vis y corridor_map.py usaba la ruta absoluta del repo:
+    # con --frames apuntando a otro vuelo, el mapa salía de otra misión.
+    vis_dir = frames_dir.parent / "vis"
+    corridor_out = entrega / "corridor_map.jpg"
+    cmd_corridor = [sys.executable, "corridor_map.py",
+                    "--csv", args.telemetry, "--out", str(corridor_out)]
+    if vis_dir.is_dir():
+        cmd_corridor += ["--vis", str(vis_dir)]
+    subprocess.run(cmd_corridor, check=False)
     rutas: dict[str, str | None] = {}
-    if Path(CORRIDOR_JPG).is_file():
-        shutil.copy(CORRIDOR_JPG, entrega / "corridor_map.jpg")
+    if corridor_out.is_file():
+        rutas["corridor_map"] = "entrega/corridor_map.jpg"
+    elif Path(CORRIDOR_JPG).is_file():
+        shutil.copy(CORRIDOR_JPG, corridor_out)
         rutas["corridor_map"] = "entrega/corridor_map.jpg"
 
     # ── [3/5] EDSR sobre los frames más nítidos ─────────────────────────
@@ -687,11 +715,13 @@ def main(argv=None) -> int:
         "ens_seg": b5_dir_rel,
         "masks": "entrega/masks" if not args.no_masks else None,
     })
+    # Conteos desde la misión que se está procesando, no desde una ruta fija:
+    # con --frames apuntando a otro vuelo, full_res quedaba en 0.
     conteos = {
-        "vis": _count("outputs/mission/vis", "*_evid.jpg"),
-        "high_res": _count("outputs/mission/high_res", "*"),
-        "full_res": _count("outputs/mission/full_res", "*"),
-        "thumb": _count("outputs/mission/thumb", "*"),
+        "vis": _count(vis_dir, "*_evid.jpg"),
+        "high_res": _count(frames_dir.parent / "high_res", "*"),
+        "full_res": _count(frames_dir, "*"),
+        "thumb": _count(frames_dir.parent / "thumb", "*"),
         "enhanced": len(enhanced),
         "ens_seg": len(b5_pct),
         "masks": len(list(masks_dir.glob("*.png"))) if not args.no_masks else 0,

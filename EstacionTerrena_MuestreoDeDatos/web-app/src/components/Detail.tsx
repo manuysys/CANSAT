@@ -13,6 +13,7 @@ import { TerrainLegend } from '@/components/TerrainLegend'
 import { Gloss } from '@/components/Gloss'
 import { filteredFrames, useMission } from '@/store/mission'
 import { fetchGradcam, imgURL } from '@/lib/api'
+import { displayAltitude } from '@/lib/altitude'
 import { clampPct, intOr, num } from '@/lib/format'
 import { diagTone, domLabel, IMG_TABS, priColor, TERRAIN, verdictClass } from '@/lib/vocab'
 import type { Frame, GradcamModelo, GradcamResult, ImgKey } from '@/lib/types'
@@ -40,6 +41,8 @@ export function Detail() {
   const select = useMission(s => s.select)
   const setDetailImg = useMission(s => s.setDetailImg)
   const samples = useMission(s => s.samples)
+  const p0 = useMission(s => s.p0_hPa)
+  const [maskOn, setMaskOn] = useState(false)
 
   /* Grad-CAM: explicabilidad del daño, on-demand con caché en el servidor.
      Sin efectos de reseteo: el resultado vale solo para su propio src y la
@@ -91,9 +94,13 @@ export function Detail() {
   const isAlert = intOr(f.alert) === 1
   const rel = f.files?.[detailImg as ImgKey] || f.files?.vis || null
   const url = imgURL(rel)
+  const maskRel = f.files?.masks_dano2 || f.files?.masks_terreno || f.files?.masks_flood || null
+  const maskURL = imgURL(maskRel)
+  const alt = displayAltitude(f, p0)
   const tabLabel = IMG_TABS.find(t => t.k === detailImg)?.label ?? 'Evidencia'
   const idx = intOr(f._idx, frames.indexOf(f))
   const tone = diagTone(f.diag)
+  const verdict = f.verdict === 'SIN IA' && maskURL ? 'ANALIZADO IA' : f.verdict
 
   const pedirGradcam = async () => {
     if (gcamBusy) return
@@ -229,6 +236,22 @@ export function Detail() {
           )}
         </div>
       )}
+      {maskURL && (
+        <div className="flex flex-wrap items-center gap-2 px-4 pt-1">
+          <Button
+            size="sm" variant="outline"
+            className="h-7 gap-1.5 font-mono text-[10.5px]"
+            onClick={() => setMaskOn(v => !v)}
+            title="Superpone la máscara de daño generada por la IA post-vuelo"
+          >
+            <Eye className="size-3.5" />
+            {maskOn ? 'ocultar máscara IA' : 'ver máscara IA'}
+          </Button>
+          <span className="font-mono text-[10px] text-muted-foreground/70">
+            máscara de daño post-vuelo
+          </span>
+        </div>
+      )}
       {gcamShown && !gcamShown.ok && (
         <p className="px-4 pt-1 font-mono text-[10.5px] text-[#ff8f9b]">
           Grad-CAM no disponible: {gcamShown.error}{gcamShown.detalle ? ` · ${gcamShown.detalle}` : ''} (requiere torch + checkpoint en el repo de vuelo)
@@ -249,6 +272,13 @@ export function Detail() {
             >
               <div className="relative w-fit">
                 <img src={url} alt={`${tabLabel} de ${f.src}`} className="max-h-[56vh] w-auto max-w-full rounded-lg border border-border/40 bg-[#070a0f] object-contain shadow-[0_24px_60px_-28px_rgba(0,0,0,.95)] xl:max-h-[620px]" />
+                {maskOn && maskURL && (
+                  <img
+                    src={maskURL}
+                    alt={`Máscara IA de ${f.src}`}
+                    className="pointer-events-none absolute inset-0 h-full w-full rounded-lg object-contain opacity-60 mix-blend-screen"
+                  />
+                )}
                 {gcamURL && (
                   <img
                     src={gcamURL} alt={`Grad-CAM de ${f.src}`} data-testid="gradcam-overlay"
@@ -300,7 +330,7 @@ export function Detail() {
         <section className="rounded-xl border border-border/60 bg-muted/20 p-2.5">
           <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Ambiente</h3>
           <div className="grid grid-cols-3 gap-1.5">
-            <Kv k="Altitud" v={num(f.alt_m, 1)} u="m" />
+            <Kv k="Altitud" v={num(alt, 1)} u="m" />
             <Kv k="Presión" v={num(f.p_hpa, 1)} u="hPa" />
             <Kv k="Temp." v={num(f.temp_c, 1)} u="°C" />
             {/* Humedad del BME280 (DPD): 0/ausente = sin sensor */}
@@ -317,7 +347,7 @@ export function Detail() {
           <div
             className={`mt-2 rounded-lg border px-3 py-1.5 text-center text-[11px] font-semibold uppercase tracking-[0.1em] ${verdictClass(f.verdict) === 'v-ok' ? 'border-[#3ddc84]/35 bg-[#3ddc84]/8 text-[#3ddc84]' : verdictClass(f.verdict) === 'v-mod' ? 'border-[#ffb020]/35 bg-[#ffb020]/8 text-[#ffb020]' : verdictClass(f.verdict) === 'v-high' ? 'border-[#ff4d5e]/35 bg-[#ff4d5e]/8 text-[#ff8f9b]' : 'border-[#b98a5e]/35 bg-[#b98a5e]/8 text-[#d8b48a]'}`}
           >
-            {f.verdict || 'sin veredicto'}
+            {verdict || 'sin veredicto'}
           </div>
         </section>
 

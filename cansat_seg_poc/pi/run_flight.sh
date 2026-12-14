@@ -17,11 +17,29 @@ cd /home/pi/cansat_seg_poc || { echo "[ERROR] falta /home/pi/cansat_seg_poc"; ex
 source venv/bin/activate || { echo "[ERROR] falta el venv (correr pi/instalar_en_pi.sh)"; exit 1; }
 
 FRAMES="${FRAMES:-1000}"
+# Vuelo de 100 s: FRAMES=16 (~6.1 s/frame medido en la Pi Zero v1).
+# Vuelo real: WAIT_EVENT=apogeo hace que el pipeline precaliente cámara/NPU y
+# espere el evento del MPU/BME antes de capturar. La Pi se enciende al detectar
+# el despegue, así que el arranque queda fuera de la ventana de descenso.
+# Para banco/demo, dejar WAIT_EVENT vacío (default).
+WAIT_EVENT="${WAIT_EVENT:-}"
+WAIT_EVENT_TIMEOUT="${WAIT_EVENT_TIMEOUT:-120}"
+STOP_EVENT="${STOP_EVENT:-}"
+STOP_EVENT_EXTRA="${STOP_EVENT_EXTRA:-2}"
+INTERVAL="${INTERVAL:-0}"
 OUT_BASE="${OUT_BASE:-/home/pi/vuelos}"
 TS=$(date +%Y%m%d_%H%M%S)
 OUT="$OUT_BASE/$TS"
 STATE="$OUT/uart_state.json"
 mkdir -p "$OUT"
+
+# La AI Camera es exclusiva: si el visor de foco quedo abierto, Picamera2
+# espera ~2 min y termina con "Device or resource busy". Mejor fallar rapido.
+if pgrep -f '[c]amara_en_vivo.py' >/dev/null 2>&1; then
+    echo "[ERROR] pi/camara_en_vivo.py esta usando la camara."
+    echo "        Cerralo (Ctrl+C) y volve a intentar; la captura necesita la camara libre."
+    exit 1
+fi
 
 # Detector del NPU: YOLO11n (mAP 0.374) si está; si no, el SSD del apt (0.218).
 DET_MODEL="${DET_MODEL:-/home/pi/cansat_seg_poc/models_rpk/yolo11n_pp.rpk}"
@@ -42,7 +60,9 @@ else
     echo "[$(date -Is)] [WARN] UART sin paquetes: atmósfera simulada" >> "$OUT/vuelo.log"
 fi
 
-python mission_pipeline.py --camera --frames "$FRAMES" --interval 0 \
+python mission_pipeline.py --camera --frames "$FRAMES" --interval "$INTERVAL" \
+    --wait-event "$WAIT_EVENT" --wait-event-timeout "$WAIT_EVENT_TIMEOUT" \
+    --stop-event "$STOP_EVENT" --stop-event-extra "$STOP_EVENT_EXTRA" \
     --no-damage --overwrite \
     --onnx outputs/cansat_seg_terrain_tiny_224.onnx --img-size 224 \
     --color-norm \

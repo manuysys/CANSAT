@@ -28,6 +28,24 @@ export interface Evento {
 
 export interface Toast { id: number; msg: string }
 
+/** Actitud de referencia del MPU6050 (grados). Se calibra con el CanSat en su
+ *  posición real de montaje (vertical mirando hacia arriba). */
+export interface MpuZero { roll: number; pitch: number; yaw: number }
+
+function loadMpuZero(): MpuZero | null {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    const raw = localStorage.getItem('lb135-mpu-zero')
+    if (!raw) return null
+    const v = JSON.parse(raw) as Partial<MpuZero>
+    if (typeof v.roll === 'number' && typeof v.pitch === 'number' && typeof v.yaw === 'number'
+      && Number.isFinite(v.roll) && Number.isFinite(v.pitch) && Number.isFinite(v.yaw)) {
+      return { roll: v.roll, pitch: v.pitch, yaw: v.yaw }
+    }
+  } catch { /* localStorage corrupto o bloqueado */ }
+  return null
+}
+
 let seq = 1
 
 interface MissionState {
@@ -52,6 +70,8 @@ interface MissionState {
   /* Altímetro: presión al nivel del mar (hPa) para calcular altitud
      calibrada con pressure_to_altitude(). Valor por defecto 1013.25 hPa. */
   p0_hPa: number
+  /* Cero del MPU6050: actitud del montaje vertical en reposo. */
+  mpuZero: MpuZero | null
 
   view: ViewId
   selected: string | null
@@ -74,6 +94,7 @@ interface MissionState {
   setSyncing: (b: boolean) => void
   setView: (v: ViewId) => void
   updateP0: (val: number) => void
+  setMpuZero: (v: MpuZero | null) => void
   select: (src: string | null, img?: ImgKey) => void
   setDetailImg: (k: ImgKey) => void
   togglePri: (p: SamplePri) => void
@@ -121,7 +142,7 @@ export const useMission = create<MissionState>((set, get) => ({
   sol: typeof document !== 'undefined' && document.documentElement.dataset.theme === 'sol',
   lastSync: null,
 
-  view: 'vuelo',
+  view: 'vivo',
   selected: null,
   detailImg: 'enhanced',
   filters: emptyFilters(),
@@ -135,6 +156,7 @@ export const useMission = create<MissionState>((set, get) => ({
   p0_hPa: typeof localStorage !== 'undefined'
     ? Number(localStorage.getItem('lb135-p0')) || 1013.25
     : 1013.25,
+  mpuZero: loadMpuZero(),
   consulta: null,
   consultaCargando: false,
   consultaZona: [],
@@ -145,7 +167,28 @@ export const useMission = create<MissionState>((set, get) => ({
   applyPayload: p => {
     const s = get()
     const frames = Array.isArray(p.frames) ? p.frames : []
-    const sig = hashStr(JSON.stringify({ f: frames, s: p.summary, a: p.assets }))
+    const summary = p.summary ?? null
+
+    // El CSV que escribe la cámara no trae daño ni alertas: esos datos los
+    // produce el post-vuelo y viven en summary. Se inyectan por src para que
+    // detalle, spotlight y galerías muestren la IA real.
+    const dmgBySrc = summary?.danado_pct_por_frame ?? {}
+    const alertsBySrc = new Map((summary?.alertas ?? []).map(a => [a.src, a]))
+    frames.sort((a, b) => (Number(a.t_s) || 0) - (Number(b.t_s) || 0))
+    frames.forEach(f => {
+      if (!f?.src) return
+      if (f.danado_pct == null && dmgBySrc[f.src] != null) {
+        f.danado_pct = Number(dmgBySrc[f.src])
+      }
+      const a = alertsBySrc.get(f.src)
+      if (a) {
+        f.alert = 1
+        if (!f.diag && a.diag) f.diag = a.diag
+        if (f.danado_pct == null && a.danado_pct != null) f.danado_pct = a.danado_pct
+      }
+    })
+
+    const sig = hashStr(JSON.stringify({ f: frames, s: summary, a: p.assets }))
     const fresh = frames.filter(f => f?.src && !s.bySrc.has(f.src)).map(f => f.src)
     const bySrc = new Map<string, Frame>()
     frames.forEach((f, i) => {
@@ -251,6 +294,15 @@ export const useMission = create<MissionState>((set, get) => ({
       localStorage.setItem('lb135-p0', String(clean))
     }
     set({ p0_hPa: clean })
+  },
+  setMpuZero: v => {
+    if (typeof localStorage !== 'undefined') {
+      try {
+        if (v) localStorage.setItem('lb135-mpu-zero', JSON.stringify(v))
+        else localStorage.removeItem('lb135-mpu-zero')
+      } catch { /* sin persistencia: vale para esta sesión */ }
+    }
+    set({ mpuZero: v })
   },
   select: (src, img) => set(st => ({
     selected: src,

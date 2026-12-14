@@ -21,3 +21,29 @@ desktop.ini
 *.tmp
 *.bak
 *_BACKUP*
+
+# ============================================================================
+#  Archivo final en GitHub: se conserva código, documentación, firmware,
+#  modelos clave y material de presentación. NO se suben datasets, entornos
+#  virtuales, renders intermedios ni artefactos regenerables.
+# ============================================================================
+.pio/
+.playwright-mcp/
+.ruff_cache/
+cansat_seg_poc/venv/
+cansat_seg_poc/dataset/
+cansat_seg_poc/datasets/
+cansat_seg_poc/outputs/
+cansat_seg_poc/dist_pi/
+EstacionTerrena_MuestreoDeDatos/node_modules/
+EstacionTerrena_MuestreoDeDatos/entrega.bak_*/
+video_cansat/renders/
+video_cansat/source/
+video_cansat/cansat_scene.blend1
+
+# Archivos ajenos al proyecto o pesados que se conservan fuera de GitHub
+nmap.zip
+revisar-fix-de-flex-en-la-raspberry-pi.json
+query
+
+# El ZIP de Solid Edge se conserva; los modelos clave están en artifacts/.

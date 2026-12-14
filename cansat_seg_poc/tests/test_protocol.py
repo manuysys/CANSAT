@@ -371,6 +371,20 @@ def test_read_uart_state_incluye_humedad(tmp_path):
     assert st is not None and st["hum_pct"] == 0.0
 
 
+def test_read_uart_state_incluye_alt_mpu6050(tmp_path):
+    """La altitud del MPU debe llegar al pipeline (columna alt_mpu6050)."""
+    f = tmp_path / "uart_state.json"
+    f.write_text('{"p_hPa": 990.0, "temp_C": 18.5, "alt_mpu6050": 24.6}',
+                 encoding="utf-8")
+    st = P.read_uart_state(f)
+    assert st is not None and st["alt_mpu6050"] == pytest.approx(24.6)
+
+    f.write_text('{"p_hPa": 990.0, "temp_C": 18.5, "alt_mpu6050": "x"}',
+                 encoding="utf-8")
+    st = P.read_uart_state(f)
+    assert st is not None and st["alt_mpu6050"] is None
+
+
 # ── U3: eventos de vuelo (líneas debug del MPU6050) ────────────────────── #
 
 
@@ -383,9 +397,27 @@ def test_parse_event_despegue_y_aterrizaje():
 
 def test_parse_event_ignora_otras_lineas():
     assert P.parse_event("# MPU6050 accel (m/s2): 0.1, 0.2, 9.8") is None
-    assert P.parse_event("# EVENTO APOGEO t_ms=1") is None   # no soportado
+    assert P.parse_event("# EVENTO IMPACTO t_ms=1") is None
     assert P.parse_event("$LB135,2,1") is None               # no es debug
     assert P.parse_event("# EVENTO") is None                 # sin tipo
+
+
+def test_parse_event_apogeo():
+    assert P.parse_event("# EVENTO APOGEO t_ms=999") == {
+        "evento": "apogeo", "t_ms": 999}
+
+
+def test_parse_fase_y_power():
+    assert P.parse_fase("# FASE ASCENSO") == "ascenso"
+    assert P.parse_fase("# FASE pre") == "pre"
+    assert P.parse_fase("# FASE raro") is None
+    assert P.parse_fase("# VBAT 3.8 V") is None
+    assert P.parse_power("# POWER source=usb vbat=4.07") == {
+        "source": "usb", "vbat": 4.07}
+    assert P.parse_power("# POWER source=battery vbat=3.71") == {
+        "source": "battery", "vbat": 3.71}
+    assert P.parse_power("# POWER source=unknown") == {"source": "unknown"}
+    assert P.parse_power("# VBAT 3.8 V") is None
 
 
 def test_parse_vbat():
@@ -410,12 +442,14 @@ def test_parse_lora_dbg():
 def test_read_uart_state_incluye_evento(tmp_path):
     f = tmp_path / "uart_state.json"
     f.write_text('{"p_hPa": 990.0, "temp_C": 18.5, "evento": "despegue",'
-                 ' "evento_ms": 12345}', encoding="utf-8")
+                 ' "evento_ms": 12345, "fase": "ascenso", "vbat_src": "usb"}',
+                 encoding="utf-8")
     st = P.read_uart_state(f)
     assert st is not None
     assert st["evento"] == "despegue" and st["evento_ms"] == 12345
+    assert st["fase"] == "ascenso" and st["vbat_src"] == "usb"
     # Evento desconocido o corrupto → None (no rompe el estado).
-    f.write_text('{"p_hPa": 990.0, "temp_C": 18.5, "evento": "apogeo",'
+    f.write_text('{"p_hPa": 990.0, "temp_C": 18.5, "evento": "impacto",'
                  ' "evento_ms": "x"}', encoding="utf-8")
     st = P.read_uart_state(f)
     assert st is not None and st["evento"] is None and st["evento_ms"] is None

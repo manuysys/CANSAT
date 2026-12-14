@@ -1,6 +1,6 @@
 /* Header sticky con glass: identidad, tabs de vista con indicador layoutId,
    estado de enlace, reloj y acciones mínimas. */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { Clapperboard, GraduationCap, HelpCircle, RefreshCw, Satellite, SunMedium, Moon } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -9,13 +9,16 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { useMission } from '@/store/mission'
 import { startTour } from '@/lib/tour'
-import { missionPhase } from '@/lib/missionState'
+import { liveMissionPhase } from '@/lib/missionState'
+import { useLive } from '@/hooks/useLive'
 import type { ViewId } from '@/lib/types'
 
-const VIEWS: Array<{ id: ViewId; label: string }> = [
-  { id: 'vuelo', label: 'Vuelo' },
-  { id: 'post', label: 'Post-vuelo' },
-  { id: 'informe', label: 'Informe' },
+const VIEWS: Array<{ id: ViewId; label: string; short: string }> = [
+  { id: 'vivo', label: 'En vivo', short: 'En vivo' },
+  { id: 'vuelo', label: 'Análisis', short: 'Análisis' },
+  { id: 'post', label: 'Post-vuelo', short: 'Post' },
+  { id: 'informe', label: 'Informe', short: 'Informe' },
+  { id: 'validacion', label: 'Validación IA', short: 'IA' },
 ]
 
 function Clock() {
@@ -56,14 +59,39 @@ function SyncDot() {
 }
 
 function PhaseChip() {
-  const frames = useMission(s => s.frames)
-  const summary = useMission(s => s.summary)
-  const ph = missionPhase(frames, summary)
+  const live = useLive()
+  const liveFase = live.data?.fase ?? live.status?.fase ?? live.pi?.uart?.fase ?? null
+  const ageS = live.lastPacketAt === null
+    ? null
+    : Math.max(0, (Date.now() - live.lastPacketAt) / 1000)
+  // Solo se considera viva una fase con telemetría reciente. Nunca se usa la
+  // fase inferida de la última misión guardada: eso era lo que dejaba
+  // "aterrizado" clavado mientras el enlace real estaba en otra fase.
+  const fresh = ageS !== null && ageS <= 5
+  const connecting = live.loading && live.status === null && live.data === null
+  const connected = live.status?.connected ?? (live.data !== null)
+  const livePh = fresh ? liveMissionPhase(liveFase) : null
+  const ph = livePh ?? {
+    id: 'sin-tlm' as const,
+    label: connecting ? 'conectando' : fresh ? 'sin fase' : (connected ? 'sin telemetría' : 'sin enlace'),
+    color: connecting ? '#ffb020' : fresh ? '#ffb020' : (connected ? '#ff4d5e' : '#6b7a8c'),
+  }
+  const pushEvento = useMission(s => s.pushEvento)
+  const pushToast = useMission(s => s.pushToast)
+  const lastPhase = useRef<string | null>(null)
+  useEffect(() => {
+    const previous = lastPhase.current
+    if (previous === 'ascenso' && ph.id === 'descenso') {
+      pushEvento('fase', 'apogeo detectado · inicia descenso')
+      pushToast('APOGEO detectado')
+    }
+    lastPhase.current = ph.id
+  }, [ph.id, pushEvento, pushToast])
   return (
     <span
       className="flex items-center gap-1.5 rounded-full border border-border/50 bg-muted/30 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em]"
       style={{ color: ph.color }}
-      title="Fase de misión inferida de la telemetría (altitud y tendencia)"
+      title="Fase declarada por el TX por LoRa; solo se muestra con telemetría de menos de 5 s"
     >
       <span className="size-1.5 rounded-full" style={{ background: ph.color }} />
       {ph.label}
@@ -99,17 +127,17 @@ export function TopBar() {
             <Satellite className="size-4.5 shrink-0 text-[#3ddc84]" strokeWidth={1.8} />
           </span>
           <div className="min-w-0">
-            <h1 className="truncate text-[15px] font-semibold tracking-tight">Estación Terrena</h1>
-            <span className="hidden text-[9px] uppercase tracking-[0.18em] text-muted-foreground/70 sm:block">mission control / LB135</span>
+            <h1 className="whitespace-nowrap text-[15px] font-semibold tracking-tight">Estación Terrena</h1>
+            <span className="hidden text-[9px] uppercase tracking-[0.18em] text-muted-foreground/70 2xl:block">mission control / LB135</span>
           </div>
-          <Badge variant="secondary" className="border-[#3ddc84]/30 bg-[#3ddc84]/10 font-mono text-[11px] text-[#3ddc84]">
+          <Badge variant="secondary" className="hidden border-[#3ddc84]/30 bg-[#3ddc84]/10 font-mono text-[11px] text-[#3ddc84] sm:inline-flex">
             {mision || 'LB135'}
           </Badge>
-          <PhaseChip />
+          <div className="hidden items-center xl:flex"><PhaseChip /></div>
           <Badge
             variant="secondary"
             title={avisos.length ? avisos.join('\n') : 'Contrato de datos válido (columnas, rangos y monotonicidad)'}
-            className={`font-mono text-[10px] ${avisos.length ? 'border-[#ffb020]/40 bg-[#ffb020]/10 text-[#ffb020]' : 'border-border/50 bg-muted/30 text-muted-foreground'}`}
+            className={`hidden font-mono text-[10px] 2xl:inline-flex ${avisos.length ? 'border-[#ffb020]/40 bg-[#ffb020]/10 text-[#ffb020]' : 'border-border/50 bg-muted/30 text-muted-foreground'}`}
           >
             datos: {avisos.length ? `${avisos.length} aviso${avisos.length === 1 ? '' : 's'}` : 'ok'}
           </Badge>
@@ -126,7 +154,8 @@ export function TopBar() {
                     transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                   />
                 )}
-                <span className="relative z-10">{v.label}</span>
+                <span className="relative z-10 sm:hidden">{v.short}</span>
+                <span className="relative z-10 hidden sm:inline">{v.label}</span>
               </TabsTrigger>
             ))}
           </TabsList>
@@ -147,14 +176,14 @@ export function TopBar() {
             <RefreshCw className={`size-4 ${syncing ? 'animate-spin' : ''}`} />
           </Button>
           <Button
-            variant="ghost" size="icon" className="size-8" aria-label="Reproducir introducción de misión"
+            variant="ghost" size="icon" className="hidden size-8 sm:inline-flex" aria-label="Reproducir introducción de misión"
             title="Reproducir la intro de la misión"
             onClick={() => window.dispatchEvent(new CustomEvent('lb135-cutscene-replay'))}
           >
             <Clapperboard className="size-4" />
           </Button>
           <Button
-            variant="ghost" size="icon" className="size-8" aria-label="Modo jurado"
+            variant="ghost" size="icon" className="hidden size-8 sm:inline-flex" aria-label="Modo jurado"
             title="Modo jurado: deck manual para la defensa"
             onClick={() => {
               useMission.getState().setJurado(true)

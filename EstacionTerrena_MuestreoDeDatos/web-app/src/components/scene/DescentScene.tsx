@@ -11,14 +11,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { motion } from 'motion/react'
-import { Box, Pause, Play, Radio } from 'lucide-react'
+import { Box, Pause, Play } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Scramble } from '@/components/Scramble'
 import { useMission } from '@/store/mission'
+import { useLiveAttitude } from '@/hooks/useLiveAttitude'
+import type { LiveState } from '@/hooks/useLive'
 import { num } from '@/lib/format'
 import { fly } from '@/lib/fly'
-import { apogeo, missionPhase, tasaAnomala, verticalSpeed } from '@/lib/missionState'
+import { missionPhase } from '@/lib/missionState'
 import { webglOK } from '@/lib/webgl'
 
 /* ── Geometrías ────────────────────────────────────────────────────────── */
@@ -66,7 +68,7 @@ function useStars() {
    que los extremos no se separan nunca. */
 const DOME_Y = 2.08        // altura del borde del domo (espacio del conjunto)
 const RIM_R = 1.53         // radio del borde del domo
-const HARD_Y = 0.95        // altura del anillo de anclaje sobre el cuerpo
+const HARD_Y = 0.74        // tapa superior del cuerpo: pivote real del conjunto
 const N_CUERDAS = 8
 
 function useCuerdas() {
@@ -89,13 +91,13 @@ function useCuerdas() {
 }
 
 /* ── CanSat detallado ──────────────────────────────────────────────────── */
-function CanSat({ stowed, landed, euler }: { stowed: boolean; landed: boolean; euler: { roll: number; pitch: number; yaw: number } | null }) {
+function CanSat({ stowed, landed, euler, zero }: { stowed: boolean; landed: boolean; euler: { roll: number; pitch: number; yaw: number } | null; zero: { roll: number; pitch: number; yaw: number } | null }) {
   const beacon = useRef<THREE.MeshStandardMaterial>(null)
   const chute = useRef<THREE.Group>(null)     // sway del conjunto (domo+cuerdas+cuerpo)
   const dome = useRef<THREE.Group>(null)      // domo: despliegue (scale) y colapso
   const cuerdas = useRef<THREE.Group>(null)   // opacidad de las cuerdas
   const body = useRef<THREE.Group>(null)
-  const eulerRef = useRef<{ roll: number; pitch: number; yaw: number } | null>(null)
+  const eulerBase = useRef<{ roll: number; pitch: number; yaw: number } | null>(null)
   const segs = useCuerdas()
 
   useFrame((st, dt) => {
@@ -108,14 +110,13 @@ function CanSat({ stowed, landed, euler }: { stowed: boolean; landed: boolean; e
       chute.current.rotation.x = Math.cos(t * 0.42) * 0.035
     }
     if (dome.current) {
-      // Desplegado: scale 1 a y=2.08. Plegado (ascenso): scale 0.14.
-      // Aterrizado: la tela se desploma SOBRE el cuerpo pero VISIBLE (antes
-      // scale 0.22 a y=0.55 quedaba dentro del cuerpo y "desaparecía").
-      const targetScale = stowed ? 0.14 : landed ? 0.5 : 1
+      // Desplegado: scale 1 a y=2.08. Plegado o aterrizado: tela chica y
+      // apoyada sobre el cuerpo, para que no parezca un casco gigante.
+      const targetScale = stowed ? 0.14 : landed ? 0.18 : 1
       const sc = THREE.MathUtils.damp(dome.current.scale.x, targetScale, 3, dt)
       dome.current.scale.set(sc, sc, sc)
       dome.current.position.y = THREE.MathUtils.damp(
-        dome.current.position.y, landed ? 0.95 : DOME_Y, 2, dt)
+        dome.current.position.y, landed ? 0.58 : DOME_Y, 2, dt)
     }
     // Cuerdas: visibles en descenso; se desvanecen plegadas o aterrizado.
     if (cuerdas.current) {
@@ -126,20 +127,35 @@ function CanSat({ stowed, landed, euler }: { stowed: boolean; landed: boolean; e
       })
     }
     if (body.current) {
-      // Euler angles del MPU6050: se clona en eulerRef para evitar acumulación.
+      /* Euler del MPU6050 en GRADOS (contrato del protocolo). El cuerpo pivota
+         SOBRE LA TAPA (HARD_Y), así el anillo de las cuerdas y el cuerpo nunca
+         se separan. Se usa la primera actitud como cero relativo: el CanSat
+         cuelga derecho y los gráficos muestran el resto del movimiento. */
       if (euler?.roll != null || euler?.pitch != null || euler?.yaw != null) {
-        eulerRef.current =
-          euler.roll != null || euler.pitch != null || euler.yaw != null
-            ? { roll: euler.roll ?? 0, pitch: euler.pitch ?? 0, yaw: euler.yaw ?? 0 }
-            : eulerRef.current
-        const e = eulerRef.current
-        body.current.rotation.set(e.pitch, e.yaw, e.roll)
+        if (!eulerBase.current) {
+          eulerBase.current = {
+            roll: euler.roll ?? 0,
+            pitch: euler.pitch ?? 0,
+            yaw: euler.yaw ?? 0,
+          }
+        }
       }
-      // Clamp para estabilidad visual (umbral más amplio con datos reales)
-      const clampHi = eulerRef.current ? 1.4 : 0.5
-      body.current.rotation.x = THREE.MathUtils.clamp(body.current.rotation.x, -clampHi, clampHi)
-      body.current.rotation.y = THREE.MathUtils.clamp(body.current.rotation.y, -clampHi, clampHi)
-      body.current.rotation.z = THREE.MathUtils.clamp(body.current.rotation.z, -clampHi, clampHi)
+      const base = zero ?? eulerBase.current
+      if (base && euler) {
+        const delta = (a: number, b: number) => {
+          let d = a - b
+          while (d > 180) d -= 360
+          while (d < -180) d += 360
+          return d
+        }
+        const max = THREE.MathUtils.degToRad(24)
+        const tx = THREE.MathUtils.clamp(THREE.MathUtils.degToRad(delta(euler.pitch ?? 0, base.pitch)), -max, max)
+        const ty = THREE.MathUtils.clamp(THREE.MathUtils.degToRad(delta(euler.yaw ?? 0, base.yaw)), -max, max)
+        const tz = THREE.MathUtils.clamp(THREE.MathUtils.degToRad(delta(euler.roll ?? 0, base.roll)), -max, max)
+        body.current.rotation.x = THREE.MathUtils.damp(body.current.rotation.x, tx, 3, dt)
+        body.current.rotation.y = THREE.MathUtils.damp(body.current.rotation.y, ty, 3, dt)
+        body.current.rotation.z = THREE.MathUtils.damp(body.current.rotation.z, tz, 3, dt)
+      }
     }
   })
 
@@ -155,8 +171,8 @@ function CanSat({ stowed, landed, euler }: { stowed: boolean; landed: boolean; e
       <group ref={cuerdas}>
         {segs.map((s, i) => (
           <mesh key={i} position={s.pos} rotation={s.rot}>
-            <cylinderGeometry args={[0.012, 0.012, s.len, 6]} />
-            <meshStandardMaterial color="#cfd9e6" metalness={0.45} roughness={0.4} transparent opacity={0.92} />
+            <cylinderGeometry args={[0.016, 0.016, s.len, 6]} />
+            <meshStandardMaterial color="#dbe4ee" metalness={0.45} roughness={0.4} transparent opacity={0.92} />
           </mesh>
         ))}
       </group>
@@ -178,14 +194,25 @@ function CanSat({ stowed, landed, euler }: { stowed: boolean; landed: boolean; e
           <torusGeometry args={[1.55, 0.035, 10, 48]} />
           <meshStandardMaterial color="#22303f" roughness={0.5} metalness={0.4} />
         </mesh>
+        {/* herrajes visibles en el borde: las cuerdas sí están cosidas a la tela */}
+        {Array.from({ length: N_CUERDAS }).map((_, i) => {
+          const a = (i / N_CUERDAS) * Math.PI * 2
+          return (
+            <mesh key={`anchor-${i}`} position={[Math.cos(a) * 1.55, 0, Math.sin(a) * 1.55]}>
+              <sphereGeometry args={[0.045, 8, 8]} />
+              <meshStandardMaterial color="#22303f" roughness={0.45} metalness={0.5} />
+            </mesh>
+          )
+        })}
         <mesh position={[0, 1.2, 0]} rotation-x={Math.PI / 2}>
           <torusGeometry args={[0.26, 0.03, 8, 24]} />
           <meshStandardMaterial color="#22303f" roughness={0.5} />
         </mesh>
       </group>
 
-      {/* ─ cuerpo del cansat ─ */}
-      <group ref={body}>
+      {/* ─ cuerpo del cansat: pivota desde la tapa, no desde su centro ─ */}
+      <group ref={body} position={[0, HARD_Y, 0]}>
+        <group position={[0, -HARD_Y, 0]}>
         <mesh>
           <cylinderGeometry args={[0.42, 0.46, 1.15, 28]} />
           <meshStandardMaterial color="#1b2532" metalness={0.65} roughness={0.32} />
@@ -244,17 +271,17 @@ function CanSat({ stowed, landed, euler }: { stowed: boolean; landed: boolean; e
           </mesh>
         </group>
         <pointLight position={[0, 0.5, 0]} intensity={5} distance={7} decay={2} color="#3ddc84" />
+        </group>
       </group>
     </group>
   )
 }
 
 /* ── Escena ────────────────────────────────────────────────────────────── */
-function SceneRig({ targetY, stowed, landed, sol, euler }: { targetY: number; stowed: boolean; landed: boolean; sol: boolean; euler: { roll: number; pitch: number; yaw: number } | null }) {
+function SceneRig({ targetY, stowed, landed, sol, euler, zero }: { targetY: number; stowed: boolean; landed: boolean; sol: boolean; euler: { roll: number; pitch: number; yaw: number } | null; zero: { roll: number; pitch: number; yaw: number } | null }) {
   const rig = useRef<THREE.Group>(null)
   const shadow = useRef<THREE.Mesh>(null)
-  const eulerRef = useRef<{ roll: number; pitch: number; yaw: number } | null>(null)
-  const isRealEuler = useRef(false)
+  const lookY = useRef(3.2)
   const terra = useTerrain()
   const stars = useStars()
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -271,18 +298,10 @@ function SceneRig({ targetY, stowed, landed, sol, euler }: { targetY: number; st
       g.position.y = THREE.MathUtils.damp(g.position.y, targetY, 1.7, dt)
       g.position.x = reduced ? 0 : Math.sin(t * 0.32) * 0.35
       g.position.z = reduced ? 0 : Math.cos(t * 0.27) * 0.25
-      // Integrar euler del MPU6050 como valores absolutos (no acumular).
-      if (euler?.roll != null || euler?.pitch != null || euler?.yaw != null) {
-        isRealEuler.current = true
-        eulerRef.current = { roll: euler.roll ?? 0, pitch: euler.pitch ?? 0, yaw: euler.yaw ?? 0 }
-      }
-      if (isRealEuler.current && eulerRef.current) {
-        const e = eulerRef.current
-        g.rotation.set(e.pitch, e.yaw, e.roll)
-      } else {
-        g.rotation.y += reduced ? 0 : dt * 0.22
-        g.rotation.z = reduced ? 0 : Math.sin(t * 0.5) * 0.05
-      }
+      // El conjunto solo mece suavemente: la orientación real del MPU6050 se
+      // aplica al cuerpo en CanSat, nunca al paracaídas.
+      g.rotation.y += reduced ? 0 : dt * 0.16
+      g.rotation.z = reduced ? 0 : Math.sin(t * 0.5) * 0.05
     }
     if (shadow.current && g) {
       const h = THREE.MathUtils.clamp((g.position.y - 1.4) / 8.4, 0, 1)
@@ -292,9 +311,13 @@ function SceneRig({ targetY, stowed, landed, sol, euler }: { targetY: number; st
       shadow.current.position.z = g.position.z
     }
     if (!reduced) {
-      st.camera.position.x = THREE.MathUtils.damp(st.camera.position.x, 8.4 + st.pointer.x * 1.5, 2, dt)
-      st.camera.position.y = THREE.MathUtils.damp(st.camera.position.y, 4.6 + st.pointer.y * 0.9, 2, dt)
-      st.camera.lookAt(0, 3.2, 0)
+      /* Cámara de persecución: acompaña la altura del conjunto y lo mira
+         levemente desde arriba. Antes la cámara quedaba fija y, en altitud
+         alta, miraba el paracaídas desde abajo (se veía "dado vuelta"). */
+      st.camera.position.x = THREE.MathUtils.damp(st.camera.position.x, 8.6 + st.pointer.x * 1.5, 2, dt)
+      st.camera.position.y = THREE.MathUtils.damp(st.camera.position.y, targetY + 3.8 + st.pointer.y * 0.9, 2, dt)
+      lookY.current = THREE.MathUtils.damp(lookY.current, targetY + 1.1, 2, dt)
+      st.camera.lookAt(0, lookY.current, 0)
     }
   })
 
@@ -329,7 +352,7 @@ function SceneRig({ targetY, stowed, landed, sol, euler }: { targetY: number; st
       </mesh>
 
       <group ref={rig} position={[0, 9, 0]}>
-        <CanSat stowed={stowed} landed={landed} euler={euler} />
+        <CanSat stowed={stowed} landed={landed} euler={euler} zero={zero} />
       </group>
     </>
   )
@@ -364,7 +387,7 @@ function FallbackProfile() {
 }
 
 /* ── Panel completo ────────────────────────────────────────────────────── */
-export function DescentScene() {
+export function DescentScene({ telemetry }: { telemetry?: LiveState }) {
   const frames = useMission(s => s.frames)
   const selected = useMission(s => s.selected)
   const select = useMission(s => s.select)
@@ -378,6 +401,15 @@ export function DescentScene() {
   const sol = useMission(s => s.sol)
   const summary = useMission(s => s.summary)
   const p0_hPa = useMission(s => s.p0_hPa)
+  const mpuZero = useMission(s => s.mpuZero)
+  const liveEuler = useLiveAttitude(telemetry ?? null)
+  const liveData = telemetry?.data ?? null
+  const liveAgeS = liveData?.age_s ?? telemetry?.status?.age_s ?? null
+  const liveFresh = liveAgeS !== null && liveAgeS <= 5
+  // No mostrar un valor viejo como si fuera la lectura actual en la tarjeta
+  // de espera; si el enlace está caído, las métricas quedan en guion.
+  const liveSnapshot = liveFresh ? liveData : null
+  const liveRssi = liveSnapshot?.rssi ?? null
 
   useEffect(() => {
     const el = wrap.current
@@ -397,25 +429,33 @@ export function DescentScene() {
   // Escala 0 → techo redondeado (mínimo 20 m): con una captura estática
   // (10 m fijos) los ticks no colapsan todos en el mismo valor.
   const escalaMax = Math.max(20, Math.ceil(altMax / 10) * 10)
-  const norm = Math.min(1, Math.max(0, alt / escalaMax))
 
   /* Euler: demo oscilador suave cuando no hay gyro real del MPU6050.
-     Cuando el protocolo emita gyro_X/Y/Z, este bloque se remplazará por
-     integración angular acumulada en un useRef. */
+     El contrato del protocolo expresa roll/pitch/yaw en GRADOS. */
   const euler = useMemo(() => {
-    // Futuro: si el frame trae euler del MPU6050, úsalo directo.
-    if (focus?.euler?.roll != null) return focus.euler
+    // Prioridad: actitud viva del RX (MPU6050). Si no hay enlace, cae al
+    // frame seleccionado y, por ultimo, al oscilador de demo.
+    if (liveEuler) return liveEuler
+    // Si el frame trae euler del MPU6050, úsalo directo (grados).
+    if (focus?.euler?.roll != null) {
+      return {
+        roll: focus.euler.roll ?? 0,
+        pitch: focus.euler.pitch ?? 0,
+        yaw: focus.euler.yaw ?? 0,
+      }
+    }
 
     const progress = focus
       ? (focus.t_s ?? 0) / Math.max(1e-9, (frames[frames.length - 1]?.t_s) ?? 1)
       : 0
     const sin = Math.sin, cos = Math.cos, PI = Math.PI
+    const toDeg = 180 / PI
     return {
-      roll: sin(progress * PI * 3.7 + 1.2) * 0.09 + cos(progress * PI * 2.1 + 0.5) * 0.035,
-      pitch: cos(progress * PI * 2.9 + 0.8) * 0.07 + sin(progress * PI * 4.3 + 2) * 0.025,
-      yaw: sin(progress * PI * 1.5 + 2.6) * 0.11 + cos(progress * PI * 3.1 + 0.8) * 0.045,
+      roll: (sin(progress * PI * 3.7 + 1.2) * 0.09 + cos(progress * PI * 2.1 + 0.5) * 0.035) * toDeg,
+      pitch: (cos(progress * PI * 2.9 + 0.8) * 0.07 + sin(progress * PI * 4.3 + 2) * 0.025) * toDeg,
+      yaw: (sin(progress * PI * 1.5 + 2.6) * 0.11 + cos(progress * PI * 3.1 + 0.8) * 0.045) * toDeg,
     }
-  }, [focus?.src, focus?.t_s, frames.length])
+  }, [focus, frames, liveEuler])
 
   /* Altitud calibrada: 44330 × (1 − (p/p₀)^(1/5.2558)).
      Usa la presión cruda del frame (p_hpa del protocolo) con el p₀
@@ -459,17 +499,24 @@ export function DescentScene() {
   // El paracaídas sigue al FRAME que se está mirando (focus), no al resumen de
   // la misión: en post-vuelo se puede estar viendo un frame de descenso a
   // 108 m y debe verse desplegado con las cuerdas sosteniendo el CanSat.
-  const landed = alt <= 3
-  const vs = verticalSpeed(frames)
-  const apo = apogeo(frames)
-  const anomala = tasaAnomala(phase.id, vs)
+  // Durante la reproducción no se considera aterrizado: así se ve el descenso
+  // aun cuando el altímetro de mesa haya quedado plano.
+  const landed = !playing && alt <= 3
+  const frameIdx = focus ? frames.findIndex(f => f.src === focus.src) : -1
+  const playbackY = playing && frameIdx >= 0
+    ? 1.5 + (1 - frameIdx / Math.max(1, frames.length - 1)) * 8.2
+    : null
+  const targetY = playing ? (playbackY ?? 1.5) : landed ? 0.8 : 1.5 + normCal * 8.2
 
   return (
     <Card className="flex h-full flex-col overflow-hidden">
       <span className="corners" />
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/50 px-5 py-2.5">
         <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-          <Scramble text="Descenso 3D · corredor en vivo" />
+          <Scramble text="Descenso 3D · corredor" />
+          <span className="ml-2 font-normal normal-case tracking-normal text-muted-foreground/55">
+            {frames.length ? `${frames.length} frames de la Pi` : 'esperando frames de la Pi'}
+          </span>
         </h2>
         <div className="flex items-center gap-2">
           <span className="hidden font-mono text-[10.5px] text-muted-foreground/70 md:inline">
@@ -500,8 +547,8 @@ export function DescentScene() {
         </div>
       </div>
 
-      <div ref={wrap} className="relative min-h-[360px] flex-1 md:min-h-[420px]">
-        {ok ? (
+      <div ref={wrap} className="relative min-h-[360px] flex-1 md:min-h-[440px]">
+        {ok && frames.length > 0 ? (
           <Canvas
             frameloop={inView && !presenting && !jurado ? 'always' : 'never'}
             dpr={[1, 1.75]}
@@ -509,11 +556,11 @@ export function DescentScene() {
             camera={{ position: [8.4, 4.6, 11.2], fov: 42 }}
             className="!absolute !inset-0"
           >
-            <SceneRig targetY={landed ? 0.8 : 1.5 + normCal * 8.2} stowed={stowed} landed={landed} sol={sol} euler={euler} />
+            <SceneRig targetY={targetY} stowed={stowed} landed={landed} sol={sol} euler={euler} zero={mpuZero} />
           </Canvas>
-        ) : (
+        ) : !ok && frames.length > 0 ? (
           <div className="absolute inset-0 p-6"><FallbackProfile /></div>
-        )}
+        ) : null}
 
         {/* regla de altitud */}
         <div className="pointer-events-none absolute bottom-4 left-4 top-4 w-12">
@@ -529,70 +576,69 @@ export function DescentScene() {
             ))}
             <motion.span
               className="absolute left-[-4px] size-2 rounded-full bg-[#3ddc84] shadow-[0_0_10px_2px_rgba(61,220,132,.6)]"
-              animate={{ top: `${(1 - norm) * 100}%` }}
-              transition={{ type: 'spring', stiffness: 120, damping: 20 }}
-            />
-          </div>
-        </div>
-
-        {/* tape de altitud + variómetro */}
-        <div className="pointer-events-none absolute right-4 top-4 flex flex-col items-end gap-1 font-mono">
-          <span className="text-[9.5px] uppercase tracking-[0.14em] text-muted-foreground/70">alt · vs</span>
-          <span className="text-[22px] font-semibold leading-none text-[#eafff3]">
-            {num(altCalibrada ?? alt, 1)}<span className="ml-0.5 text-[10px] text-muted-foreground">m</span>
-          </span>
-          <span className="text-[9px] text-muted-foreground/70">
-            p₀ {p0_hPa != null ? num(p0_hPa, 1) : '—'} hPa
-            {altCalibrada != null && Math.abs(altCalibrada - alt) > 0.5 && (
-              <span className="ml-1 text-[8.5px] text-[#ffb020]">
-                (+{num(altCalibrada - alt, 0)} m)
-              </span>
-            )}
-          </span>
-          <span className={`text-[12px] ${anomala ? 'text-[#ffb020]' : 'text-[#7ee8b0]'}`}>
-            {vs === null ? '— m/s' : `${vs < 0 ? '▼' : '▲'} ${num(Math.abs(vs), 1)} m/s`}
-          </span>
-          <span className="text-[9.5px] text-muted-foreground/70">apogeo {apo ? num(apo.alt, 0) : '—'} m</span>
-          <div className="relative mt-1 h-36 w-[3px] rounded-full bg-[#1c2530]">
-            <motion.span
-              className="absolute left-[-2.5px] size-2 rounded-full"
-              style={{ background: phase.color }}
               animate={{ top: `${(1 - normCal) * 100}%` }}
               transition={{ type: 'spring', stiffness: 120, damping: 20 }}
             />
           </div>
-          {anomala && (
-            <span className="mt-1 rounded-full border border-[#ffb020]/40 bg-[#ffb020]/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-[#ffb020]">
-              tasa anómala
-            </span>
-          )}
         </div>
 
-        {/* HUD del frame seguido */}
-        <div className="pointer-events-none absolute bottom-4 right-4 text-right font-mono text-[10.5px] leading-relaxed">
-          <div className="flex items-center justify-end gap-2">
-            {live && !playing && (
-              <span className="flex items-center gap-1 rounded-full border border-[#ff4d5e]/40 bg-[#ff4d5e]/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#ff8f9b]">
-                <Radio className="size-2.5" /> en vivo
+        {/* progreso del ▶ Descenso: deja claro que avanza aunque la captura
+            de banco tenga una altitud casi constante. */}
+        {playing && focus && (
+          <div className="pointer-events-none absolute inset-x-4 bottom-3 z-10">
+            <div className="mb-1 flex items-center justify-between gap-3 font-mono text-[9.5px] text-muted-foreground">
+              <span className="rounded-full border border-[#3ddc84]/35 bg-[#071116]/85 px-2 py-0.5 text-[#7ee8b0]">
+                reproduciendo · frame {Math.max(1, frameIdx + 1)}/{frames.length}
               </span>
-            )}
-            <motion.span key={focus?.src ?? 'none'} initial={{ opacity: 0.2 }} animate={{ opacity: 1 }} className="text-[13px] font-semibold text-[#eafff3]">
-              {focus?.src ?? '—'}
-            </motion.span>
+              <span>t {num(focus.t_s, 1)} s · alt {num(altCalibrada, 1)} m</span>
+            </div>
+            <div className="h-1 overflow-hidden rounded-full bg-white/10">
+              <motion.div
+                className="h-full rounded-full bg-[#3ddc84]"
+                initial={false}
+                animate={{ width: `${((frameIdx + 1) / Math.max(1, frames.length)) * 100}%` }}
+                transition={{ type: 'spring', stiffness: 120, damping: 24 }}
+              />
+            </div>
           </div>
-          <div className="text-muted-foreground">
-            alt {num(alt, 1)} m · daño {num(focus?.danado_pct, 1)}%
-          </div>
-          <div className="text-muted-foreground/70">
-            {playing ? 'reproduciendo descenso' : live ? 'sigue el último frame del pipeline' : 'el cansat sigue al frame seleccionado'}
-          </div>
-        </div>
+        )}
 
         {!frames.length && (
-          <div className="absolute inset-0 grid place-items-center">
-            <span className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
-              <Box className="size-4" /> esperando telemetría del descenso…
-            </span>
+          <div className="absolute inset-0 z-10 grid place-items-center bg-[#071116] p-6">
+            <div className="w-full max-w-xl">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-3">
+                <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                  <Box className="size-4" /> Sin frames del pipeline
+                </span>
+                <span className={`font-mono text-[10px] ${liveFresh ? 'text-[#3ddc84]' : 'text-[#ffb020]'}`}>
+                  {liveFresh ? `enlace RX activo · hace ${Math.round(liveAgeS ?? 0)} s` : 'sin enlace RX'}
+                </span>
+              </div>
+              <h3 className="mt-4 text-[22px] font-semibold tracking-[-0.03em]">
+                Esperando la imagen del descenso
+              </h3>
+              <p className="mt-2 max-w-[46ch] text-xs leading-relaxed text-muted-foreground">
+                {liveFresh
+                  ? 'La telemetría LoRa ya está llegando. El 3D se llena cuando la Pi publique frames del pipeline.'
+                  : 'Iniciá la consola de enlace y encendé la TX. El panel de control confirma cada comando por ACK.'}
+              </p>
+              <div className="mt-5 grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-4">
+                {[
+                  ['ALT', num(liveSnapshot?.alt_m, 1, ' m')],
+                  ['P', num(liveSnapshot?.p_hPa, 1, ' hPa')],
+                  ['T', num(liveSnapshot?.temp_C, 1, ' °C')],
+                  ['RSSI', num(liveRssi, 0, ' dBm')],
+                ].map(([label, value]) => (
+                  <span key={label} className="flex flex-col gap-1">
+                    <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground/70">{label}</span>
+                    <span className="font-mono text-[15px] font-semibold tabular-nums text-foreground/90">{value}</span>
+                  </span>
+                ))}
+              </div>
+              <p className="mt-5 font-mono text-[9.5px] text-muted-foreground/60">
+                La tira de enlace superior muestra el resto de los valores del RX.
+              </p>
+            </div>
           </div>
         )}
       </div>

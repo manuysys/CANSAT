@@ -426,6 +426,109 @@ body {
 .topbar-tabs [data-slot="tabs-trigger"][data-state="active"] { color: var(--mission-ink); }
 .topbar-tabs [data-slot="tabs-trigger"]:focus-visible { outline-offset: 3px; }
 
+/* Barra de estado del enlace: compacta, dentro de la sección de sensores. */
+.live-rail {
+  position: relative;
+  border: 1px solid var(--mission-line);
+  border-radius: 14px;
+  background: rgba(7, 17, 22, .72);
+  backdrop-filter: blur(14px) saturate(1.05);
+  -webkit-backdrop-filter: blur(14px) saturate(1.05);
+  box-shadow: 0 14px 32px -30px rgba(0, 0, 0, .95);
+}
+.live-rail-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  width: 100%;
+  padding: 11px 16px;
+}
+.live-rail-brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+.live-rail-state {
+  font: 700 11px/1.2 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: .14em;
+}
+.live-rail-port {
+  color: rgba(145, 169, 170, .72);
+  font: 10px/1.2 var(--font-mono, ui-monospace, monospace);
+  white-space: nowrap;
+}
+.live-rail-flight {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 7px 18px;
+  flex-shrink: 0;
+}
+.live-rail-flight .live-mini-value {
+  font-size: 14px;
+  font-weight: 650;
+}
+.live-rail-mini {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.live-mini {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+.live-mini-label {
+  color: rgba(145, 169, 170, .76);
+  font: 9px/1.2 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: .12em;
+}
+.live-mini-value {
+  font: 600 12px/1.2 var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+.live-rail-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  color: rgba(145, 169, 170, .72);
+  font: 10px/1.2 var(--font-mono, ui-monospace, monospace);
+}
+.live-rail-pi,
+.live-rail-gps,
+.live-rail-event,
+.live-rail-age {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.live-rail-gps { max-width: 190px; }
+.live-rail-gps .truncate { overflow: hidden; text-overflow: ellipsis; }
+.live-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #6b7a8c;
+}
+.live-dot.is-live {
+  background: #3ddc84;
+  box-shadow: 0 0 10px rgba(61, 220, 132, .85);
+  animation: live-pulse 1.6s ease-in-out infinite;
+}
+.live-dot.is-off { background: #ff4d5e; }
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .55; transform: scale(.82); }
+}
+
 .mission-page { isolation: isolate; }
 .mission-hero { align-items: stretch; }
 .mission-hero > .flex { min-height: 100%; }
@@ -602,3 +705,33 @@ html[data-theme="sol"] [class*="text-[#7ee8b0]"] { color: #0c7a45 !important; }
 html[data-theme="sol"] [class*="text-[#ff8f9b]"] { color: #a1172a !important; }
 html[data-theme="sol"] [class*="border-[#3ddc84]"] { border-color: rgba(12, 122, 69, .45) !important; }
 html[data-theme="sol"] .mission-brief h2 span { color: #0c7a45; }
+
+/* En pantallas chicas la barra de enlace se reordena. */
+@media (max-width: 900px) {
+  .shortcuts-dock { display: none; }
+  .live-rail-inner { gap: 7px 14px; padding: 9px 14px; }
+  .live-rail-flight {
+    order: 2;
+    width: 100%;
+    justify-content: space-between;
+    gap: 7px 12px;
+    padding-top: 7px;
+    border-top: 1px solid var(--mission-line);
+  }
+  .live-rail-mini {
+    order: 3;
+    margin-left: 0;
+    flex-basis: 100%;
+    justify-content: space-between;
+  }
+  .live-rail-meta { order: 4; margin-left: auto; }
+}
+@media (max-width: 640px) {
+  .live-rail-port { display: none; }
+  .live-rail-flight .live-mini-value { font-size: 12px; }
+  .live-rail-meta { width: 100%; justify-content: space-between; gap: 8px; }
+  /* Las coordenadas completas viven en el panel GPS; en el ancho del teléfono
+     sacan de pantalla la edad y el evento. */
+  .live-rail-gps { display: none; }
+}
+html[data-theme="sol"] .live-rail { background: rgba(251, 252, 253, .95); }

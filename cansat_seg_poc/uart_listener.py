@@ -106,6 +106,12 @@ def main(argv=None) -> int:
     lora_dbg: dict | None = None
     # Batería de vuelo (la Heltec emite "# VBAT 3.87 V"; fuera del contrato).
     vbat_dbg: dict | None = None
+    # Fuente de energía declarada por el firmware ("# POWER source=...").
+    power_dbg: dict | None = None
+    # Fase de vuelo ("# FASE ASCENSO"); se conserva hasta el próximo cambio.
+    fase_actual: str | None = None
+    # GPS real (el TX emite "# GPS fix=0 n=0"; fuera del contrato de radio).
+    gps_dbg: dict | None = None
 
     def escribir_estado(pkt: PROTO.Packet) -> None:
         """Vuelca el estado que lee el pipeline (con el evento vigente)."""
@@ -123,12 +129,22 @@ def main(argv=None) -> int:
                 "evento": (evento_actual or {}).get("evento"),
                 "evento_ms": (evento_actual or {}).get("t_ms"),
                 "evento_rx_wall": (evento_actual or {}).get("rx_wall"),
+                # Fase de vuelo declarada por el firmware (pre/ascenso/...).
+                "fase": fase_actual,
+                # Fuente de energía; "usb" evita mostrar una batería falsa.
+                "vbat_src": (power_dbg or {}).get("source"),
                 # Calidad del enlace LoRa (RX de la estación; None si no hay).
                 "lora_n": (lora_dbg or {}).get("n"),
                 "lora_rssi": (lora_dbg or {}).get("rssi"),
                 "lora_snr": (lora_dbg or {}).get("snr"),
                 # Batería de vuelo de la Heltec (None si no la reporta).
-                "vbat_v": (vbat_dbg or {}).get("v"),
+                "vbat_v": (None if (power_dbg or {}).get("source")
+                           in ("usb", "unknown")
+                           else (pkt.vbat if pkt.vbat is not None
+                                 else (vbat_dbg or {}).get("v"))),
+                "gps_fix": (pkt.gps_fix if pkt.gps_fix is not None
+                            else (gps_dbg or {}).get("fix")),
+                "gps_n": (gps_dbg or {}).get("n"),
                 # MPU6050: giroscopio (°/s) y euler integrado (grados).
                 "gx": pkt.gx, "gy": pkt.gy, "gz": pkt.gz,
                 "euler": pkt.euler_str() if pkt.euler else None,
@@ -178,6 +194,21 @@ def main(argv=None) -> int:
                 if not text:
                     continue
                 if text.startswith("#"):
+                    fase = PROTO.parse_fase(text)
+                    if fase is not None:
+                        fase_actual = fase
+                        print(f"[FASE] {fase}")
+                        if ultimo_pkt_obj is not None:
+                            escribir_estado(ultimo_pkt_obj)
+                        continue
+                    power = PROTO.parse_power(text)
+                    if power is not None:
+                        power_dbg = power
+                        print(f"[POWER] source={power.get('source')} "
+                              f"vbat={power.get('vbat')}")
+                        if ultimo_pkt_obj is not None:
+                            escribir_estado(ultimo_pkt_obj)
+                        continue
                     vbat = PROTO.parse_vbat(text)
                     if vbat is not None:
                         vbat_dbg = vbat
@@ -188,6 +219,14 @@ def main(argv=None) -> int:
                         lora_dbg = lora
                         print(f"[LORA] paquetes={lora.get('n')} "
                               f"rssi={lora.get('rssi')} snr={lora.get('snr')}")
+                        continue
+                    gps = PROTO.parse_gps_dbg(text)
+                    if gps is not None:
+                        gps_dbg = gps
+                        print(f"[GPS] fix={int(bool(gps.get('fix')))} "
+                              f"n={gps.get('n')}")
+                        if ultimo_pkt_obj is not None:
+                            escribir_estado(ultimo_pkt_obj)
                         continue
                     ev = PROTO.parse_event(text)
                     if ev is not None:
@@ -212,6 +251,11 @@ def main(argv=None) -> int:
                     continue
 
                 pkt = PROTO.parse(text)
+                if pkt is not None and pkt.checksum_ok is False:
+                    n_cs_bad += 1
+                    if not args.quiet:
+                        print(f"[!] checksum invalido, descartado: {text[:80]}")
+                    continue
                 if pkt is None:
                     n_bad += 1
                     if not args.quiet:

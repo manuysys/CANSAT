@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# ESTADO: WIP TRUNCADO - NO USAR (SyntaxError: string sin cerrar al final).
+# Para la camara en vivo usar pi/camara_en_vivo.py; para telemetria,
+# pi/web_telemetry.py. Este archivo quedo a medio escribir y ademas usa
+# ONNX en CPU, no el NPU del IMX500 que usa el pipeline de vuelo.
 """
 Servidor multi-modelo ONNX para la expo del CANSAT.
 - Sirve cámara en vivo por HTTP (MJPEG stream)

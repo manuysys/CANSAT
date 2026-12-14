@@ -13,7 +13,6 @@ import { motion } from 'motion/react'
 import { MapPin } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/EmptyState'
-import { GpsTrack } from '@/components/GpsTrack'
 import { Scramble } from '@/components/Scramble'
 import { useMission } from '@/store/mission'
 import { gpsDe } from '@/components/Sampling'
@@ -33,7 +32,8 @@ function latApx(lat: number, z: number): number {
   return ((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2) * (1 << z) * TILE
 }
 
-export function MapOffline() {
+export function MapOffline({ variant = 'analisis' }: { variant?: 'analisis' | 'vivo' }) {
+  const liveMode = variant === 'vivo'
   const frames = useMission(s => s.frames)
   const select = useMission(s => s.select)
   const selected = useMission(s => s.selected)
@@ -43,20 +43,21 @@ export function MapOffline() {
   const setZona = useMission(s => s.setConsultaZona)
   const puntos = useMemo(() => gpsDe(frames), [frames])
   const [sinTiles, setSinTiles] = useState(false)
+  const [tileReady, setTileReady] = useState(false)
 
   /* Polígonos del resultado de consulta para el frame seleccionado. */
   const poligonosResultado = useMemo(() => {
-    if (!consulta?.soportada || !selected) return []
+    if (liveMode || !consulta?.soportada || !selected) return []
     const fr = consulta.por_frame?.find(f => f.src === selected)
     return fr?.poligonos ?? []
-  }, [consulta, selected])
+  }, [consulta, selected, liveMode])
 
   /* Posiciones de personas del resultado (punto de apoyo del bbox). */
   const personasResultado = useMemo(() => {
-    if (!consulta?.soportada || !selected) return []
+    if (liveMode || !consulta?.soportada || !selected) return []
     const fr = consulta.por_frame?.find(f => f.src === selected)
     return fr?.personas_geo ?? []
-  }, [consulta, selected])
+  }, [consulta, selected, liveMode])
 
   const geo = useMemo(() => {
     if (puntos.length < 2) return null
@@ -95,15 +96,16 @@ export function MapOffline() {
   /* Chequeo del tile central: si no existe, no hay basemap para esta zona. */
   useEffect(() => {
     if (!geo) return
+    setTileReady(false)
     const x = geo.grid.x0 + Math.floor((geo.grid.x1 - geo.grid.x0) / 2)
     const y = geo.grid.y0 + Math.floor((geo.grid.y1 - geo.grid.y0) / 2)
     const img = new Image()
-    img.onload = () => setSinTiles(false)
-    img.onerror = () => setSinTiles(true)
+    img.onload = () => { setSinTiles(false); setTileReady(true) }
+    img.onerror = () => { setSinTiles(true); setTileReady(true) }
     img.src = `/tiles/${geo.z}/${x}/${y}.png`
   }, [geo])
 
-  if (puntos.length < 2) {
+  if (puntos.length === 0) {
     return (
       <EmptyState
         icon={MapPin}
@@ -114,11 +116,13 @@ export function MapOffline() {
     )
   }
 
-  if (sinTiles || !geo) return <GpsTrack />
+  if (puntos.length === 1 || !tileReady || sinTiles || !geo) {
+    return <FallbackTrack puntos={puntos} select={select} liveMode={liveMode} checking={!tileReady && puntos.length > 1} />
+  }
 
   /* Clic en el mapa dibujando zona: píxel → lon/lat (inversa Web Mercator). */
   const agregarVertice = (e: PointerEvent<HTMLDivElement>) => {
-    if (!dibujando) return
+    if (!dibujando || liveMode) return
     const rect = e.currentTarget.getBoundingClientRect()
     const x = e.clientX - rect.left + geo.grid.x0 * TILE
     const y = e.clientY - rect.top + geo.grid.y0 * TILE
@@ -142,7 +146,7 @@ export function MapOffline() {
       <Card className="border-border/60 bg-card/60">
         <div className="flex items-center justify-between border-b border-border/50 px-5 py-2.5">
           <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-            <Scramble text="Trayectoria GPS del descenso" />
+            <Scramble text={liveMode ? 'Trayectoria GPS en vivo' : 'Trayectoria GPS del descenso'} />
           </h2>
           <span className="font-mono text-[10.5px] text-muted-foreground/70">
             z{geo.z} · {puntos.length} posiciones · {conAlerta} con alerta
@@ -212,7 +216,7 @@ export function MapOffline() {
                   </title>
                 </circle>
               ))}
-              {zona.length > 0 && (
+              {!liveMode && zona.length > 0 && (
                 <polygon
                   points={zona.map(([lon, lat]) =>
                     `${geo.px(lon).toFixed(1)},${geo.py(lat).toFixed(1)}`).join(' ')}
@@ -223,7 +227,7 @@ export function MapOffline() {
                   pointerEvents="none"
                 />
               )}
-              {zona.map(([lon, lat], i) => (
+              {!liveMode && zona.map(([lon, lat], i) => (
                 <circle key={`z${i}`} cx={geo.px(lon)} cy={geo.py(lat)} r={3}
                         fill="#3ddc84" stroke="#0b1017" strokeWidth={1}
                         pointerEvents="none" />
@@ -258,10 +262,106 @@ export function MapOffline() {
         </div>
         <p className="border-t border-border/50 px-5 py-2 text-[10.5px] text-muted-foreground/70">
           Basemap offline (tiles locales z{Z_MIN}-{Z_MAX} · © OpenStreetMap) ·
-          arriba = norte · el punto es la posición de cada frame, en rojo las
-          alertas · click abre ese frame · con «Dibujar zona» el click agrega
-          vértices; los polígonos ámbar son el resultado de la consulta del
-          frame seleccionado y los puntos verdes, las personas detectadas.
+          arriba = norte · cada punto es un frame ya procesado, en rojo las
+          alertas · click abre ese frame en el 3D.
+          {!liveMode && ' Con «Dibujar zona» el click agrega vértices; los polígonos ámbar son el resultado de la consulta del frame seleccionado y los puntos verdes, las personas detectadas.'}
+        </p>
+      </Card>
+    </motion.div>
+  )
+}
+
+/* Respaldo sin tiles: traza GPS proyectada a metros, norte arriba.
+ * Funciona con 1..N puntos y no depende de Recharts ni de la red. */
+function FallbackTrack({ puntos, select, liveMode, checking }: {
+  puntos: Array<{ src: string; lat: number; lon: number; alt: number; alert: boolean }>
+  select: (src: string) => void
+  liveMode: boolean
+  checking?: boolean
+}) {
+  const view = useMemo(() => {
+    const lat0 = puntos.reduce((a, p) => a + p.lat, 0) / puntos.length
+    const lon0 = puntos.reduce((a, p) => a + p.lon, 0) / puntos.length
+    const mPorLon = 111320 * Math.cos((lat0 * Math.PI) / 180)
+    const local = puntos.map(p => ({
+      ...p,
+      x: (p.lon - lon0) * mPorLon,
+      y: (p.lat - lat0) * 111320,
+    }))
+    const xs = local.map(p => p.x)
+    const ys = local.map(p => p.y)
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2
+    const cy = (Math.min(...ys) + Math.max(...ys)) / 2
+    const half = Math.max(5, (Math.max(...xs) - Math.min(...xs)) / 2, (Math.max(...ys) - Math.min(...ys)) / 2) * 1.2
+    const x0 = cx - half, x1 = cx + half
+    const y0 = cy - half, y1 = cy + half
+    const W = 900, H = 300, M = 34
+    const sx = (x: number) => M + ((x - x0) / (x1 - x0)) * (W - 2 * M)
+    const sy = (y: number) => H - M - ((y - y0) / (y1 - y0)) * (H - 2 * M)
+    const track = local.map(p => ({ ...p, sx: sx(p.x), sy: sy(p.y) }))
+    return {
+      W, H, lat0, lon0, x0, x1, y0, y1, track,
+      poly: track.map(p => `${p.sx.toFixed(1)},${p.sy.toFixed(1)}`).join(' '),
+      latAt: (y: number) => lat0 + y / 111320,
+      lonAt: (x: number) => lon0 + x / mPorLon,
+      span: Math.max(10, Math.round((x1 - x0))),
+    }
+  }, [puntos])
+
+  const alertas = puntos.filter(p => p.alert).length
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 16 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, margin: '-40px' }}
+      transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+    >
+      <Card className="border-border/60 bg-card/60">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 px-5 py-2.5">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+            <Scramble text={liveMode ? 'Trayectoria GPS en vivo' : 'Trayectoria GPS del descenso'} />
+          </h2>
+          <span className="font-mono text-[10.5px] text-muted-foreground/70">
+            {puntos.length} posiciones · {alertas} con alerta
+          </span>
+        </div>
+        <div className="relative">
+          <svg viewBox={`0 0 ${view.W} ${view.H}`} className="h-[300px] w-full" role="img" aria-label="Trayectoria GPS local">
+            <rect x="0" y="0" width={view.W} height={view.H} fill="#0b1017" />
+            {[0.2, 0.4, 0.6, 0.8].map(f => (
+              <g key={f}>
+                <line x1={34 + f * (view.W - 68)} y1="20" x2={34 + f * (view.W - 68)} y2={view.H - 20} stroke="#1c2a36" strokeDasharray="3 5" />
+                <line x1="20" y1={20 + f * (view.H - 40)} x2={view.W - 20} y2={20 + f * (view.H - 40)} stroke="#1c2a36" strokeDasharray="3 5" />
+              </g>
+            ))}
+            <text x="24" y="20" fill="#5f7486" fontSize="10" fontFamily="ui-monospace, monospace">N ↑</text>
+            <text x={view.W - 24} y={view.H - 8} fill="#5f7486" fontSize="10" textAnchor="end" fontFamily="ui-monospace, monospace">E →</text>
+            <text x="24" y={view.H - 8} fill="#5f7486" fontSize="9" fontFamily="ui-monospace, monospace">
+              {view.latAt(view.y0).toFixed(5)}, {view.lonAt(view.x0).toFixed(5)}
+            </text>
+            <text x={view.W - 24} y="20" fill="#5f7486" fontSize="9" textAnchor="end" fontFamily="ui-monospace, monospace">
+              {view.span} m
+            </text>
+            <polyline points={view.poly} fill="none" stroke="#0b1017" strokeWidth="5" strokeOpacity="0.6" strokeLinejoin="round" />
+            <polyline points={view.poly} fill="none" stroke="#3ddc84" strokeWidth="2" strokeLinejoin="round" />
+            {view.track.map(p => (
+              <g key={p.src} onClick={() => select(p.src)} className="cursor-pointer">
+                <circle cx={p.sx} cy={p.sy} r={p.alert ? 5 : 4} fill={p.alert ? '#ff4d5e' : '#3ddc84'} stroke="#0b1017" strokeWidth="1.5">
+                  <title>{`${p.src} · ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} · ${p.alt.toFixed(0)} m${p.alert ? ' · ALERTA' : ''}`}</title>
+                </circle>
+              </g>
+            ))}
+          </svg>
+          {checking && (
+            <span className="absolute right-3 top-3 rounded-full border border-border/60 bg-[#071116]/85 px-2 py-0.5 font-mono text-[9px] text-muted-foreground">
+              verificando basemap…
+            </span>
+          )}
+        </div>
+        <p className="border-t border-border/50 px-5 py-2 text-[10.5px] text-muted-foreground/70">
+          Sin tiles locales para esta zona: traza proyectada en metros con el norte arriba.
+          Click en un punto abre ese frame.{liveMode ? ' El mapa se actualiza con los frames que llegan del pipeline.' : ''}
         </p>
       </Card>
     </motion.div>

@@ -8,10 +8,11 @@
  * El objetivo operativo es doble: verificar que el muestreo adaptativo cubrió
  * todas las clases (y no se quedó mirando sólo el desastre) y detectar frames
  * que conviene revisar a mano (incertidumbre alta). */
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { motion } from 'motion/react'
 import { Activity, Clock, Gauge, ScanEye, Droplets } from 'lucide-react'
 import { Card } from '@/components/ui/card'
+import { DemoTelemetry } from '@/components/DemoTelemetry'
 import { EmptyState } from '@/components/EmptyState'
 import { Scramble } from '@/components/Scramble'
 import { useMission } from '@/store/mission'
@@ -43,7 +44,6 @@ export function Sampling() {
 
   /* Calibración altimétrica (QNH) */
   const { p0, push } = useP0hPa()
-  const framesCount = useMission(s => s.frames.length)
   /** Último pressure_bme280 (hPa) leído del servidor. */
   const current_p = useMission(s => s.summary?.pressure_bme280 ?? null)
   /** Última altitud medida por el MPU6050 del breakout (m), si disponible. */
@@ -83,12 +83,15 @@ export function Sampling() {
 
   if (!frames.length) {
     return (
-      <EmptyState
-        icon={ScanEye}
-        title="Sin datos de muestreo todavía."
-        hint="El panel se llena cuando el pipeline escribe telemetría (y su JSONL con la incertidumbre y los tiempos por frame)."
-        className="mx-auto max-w-xl py-10"
-      />
+      <>
+        <DemoTelemetry />
+        <EmptyState
+          icon={ScanEye}
+          title="Sin datos de muestreo todavía."
+          hint="El panel se llena cuando el pipeline escribe telemetría (y su JSONL con la incertidumbre y los tiempos por frame)."
+          className="mx-auto max-w-xl py-10"
+        />
+      </>
     )
   }
 
@@ -96,6 +99,7 @@ export function Sampling() {
 
   return (
     <>
+    <DemoTelemetry />
     <motion.div
       className="grid gap-4 lg:grid-cols-3"
       initial={{ opacity: 0, y: 16 }}

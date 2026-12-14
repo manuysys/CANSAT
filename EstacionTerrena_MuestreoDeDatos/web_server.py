@@ -13,6 +13,9 @@ Servidor único (solo stdlib de Python) que cumple dos roles:
         GET /api/frame/<src>  -> una fila del CSV + rutas de imágenes disponibles
         GET /api/consulta     -> Consulta Terrestre (q=…&poly=lon,lat;…) vía el motor simbólico
         GET /api/gradcam      -> explicabilidad del daño (src=…&modelo=…&clase=…), cacheada
+        GET /api/live         -> proxy a la consola de enlace (pi/web_telemetry.py)
+        GET /api/live/status  -> estado del puerto serie / evento de vuelo
+        GET /api/live/history -> historial de paquetes de la consola
         GET /api/health       -> estado del servidor (para el indicador LIVE de la web)
         GET /img/<relpath>    -> proxy de imágenes desde la raíz del proyecto
                                  (mimetype correcto + sin caché, para live refresh)
@@ -45,7 +48,9 @@ import traceback
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.error import URLError
 from urllib.parse import parse_qs, unquote, urlparse
+from urllib.request import Request, urlopen
 
 # --------------------------------------------------------------------------- #
 # Configuración de rutas del proyecto (contrato de datos, solo lectura)
@@ -70,6 +75,50 @@ SAT_DIR = ROOT / "outputs" / "satellite"
 # y se invoca por subproceso para que esta estación siga siendo stdlib-only.
 FLIGHT_ROOT = ROOT.parent / "cansat_seg_poc"
 CONSULTA_PYTHON: str | None = None      # None = venv del repo de vuelo o sys.executable
+
+# Galería de validación de las IAs: imágenes ya generadas por el repo de vuelo.
+# No se copian: se sirven desde FLIGHT_ROOT con una ruta segura.
+GALLERY_ITEMS: list[tuple[str, str, str, str]] = [
+    ("outputs/demo_damage.jpg", "Daño estructural", "Daño",
+     "Predicción sobre una escena real: edificios dañados y severidad."),
+    ("outputs/gradcam_dano.jpg", "Grad-CAM del daño", "Explicabilidad",
+     "Zonas de la imagen que activan el modelo de daño."),
+    ("docs/evidencia/01_terreno_gt_vs_pred.png", "Terreno: GT vs predicción", "Segmentación",
+     "Comparación de la segmentación de terreno contra la máscara real."),
+    ("docs/evidencia/02_dano_gt_vs_pred.png", "Daño: GT vs predicción", "Daño",
+     "Consenso de modelos de daño y su máscara de referencia."),
+    ("docs/evidencia/03_flood_gt_vs_pred.png", "Inundación: GT vs predicción", "Inundación",
+     "Modelo especialista de agua/inundación (Sen1Floods11 / FloodNet)."),
+    ("docs/evidencia/04_fuego_humo_gt_vs_pred.png", "Fuego y humo", "Fuego",
+     "Detección de llama y humo en imágenes de incendio."),
+    ("docs/evidencia/05_bruma_metrica.png", "Bruma y estrés ambiental", "Ambiente",
+     "Métrica de bruma por dark-channel prior + humidex."),
+    ("docs/evidencia/06_severidad_gt_vs_pred.png", "Severidad", "Severidad",
+     "Clasificación de severidad y colapso de edificios."),
+    ("docs/evidencia/09_ood_drift.png", "OOD / drift", "Confiabilidad",
+     "Score de fuera-de-distribución para saber cuándo no confiar."),
+    ("docs/evidencia/10_gradcam.png", "Grad-CAM", "Explicabilidad",
+     "Mapa de calor de la evidencia que usa la IA."),
+    ("docs/evidencia/11b_pi_imx500_foto.png", "Foto real de la Pi", "Hardware",
+     "Captura de la AI Camera IMX500 en la Raspberry Pi Zero."),
+    ("docs/evidencia/15_rpk_visdrone_npu.png", "Detección en el NPU", "Detección",
+     "YOLO11n corriendo on-sensor en el IMX500."),
+    ("outputs/change_hurricane-harvey_00000426.jpg", "Huracán Harvey", "Tormenta",
+     "Escena de desastre usada para probar el modelo de tipo de desastre."),
+    ("outputs/change_palu-tsunami_00000118.jpg", "Tsunami de Palu", "Tsunami",
+     "Escena de desastre descartada por métricas, conservada como evidencia."),
+    ("outputs/disaster_sim/04_mapa_niveles_xbd.jpg", "Mapa de niveles xBD", "Daño",
+     "Niveles de daño sobre una escena de desastre."),
+]
+
+# Consola de enlace en vivo (pi/web_telemetry.py). La estación la proxea para
+# que el navegador use un solo origen y no necesite CORS.
+LIVE_URL = "http://127.0.0.1:8765"
+LIVE_TIMEOUT_S = 1.2
+# Estado de la Pi (servidor_vivo.py): bateria real por UART y fix GPS. Es
+# opcional: si no esta levantado, la estacion sigue funcionando.
+PI_URL = "http://cansat.local:8080"
+PI_TIMEOUT_S = 1.2
 
 # Columnas esperadas del CSV de telemetría (contrato). Si falta alguna, se
 # rellena con None y la web degrada elegantemente en lugar de romperse.
@@ -132,6 +181,11 @@ def _configure(root: Path) -> None:
     TELEMETRY_JSONL = MISSION_DIR / "telemetry.jsonl"
     CORRIDOR_MAP = ROOT / "outputs" / "corridor_map.jpg"
     SUMMARY_JSON = ENTREGA_DIR / "summary.json"
+    # --root cambia MISSION_DIR/ENTREGA_DIR: los buckets y la calibración deben
+    # seguir la raíz nueva, no quedarse apuntando a la carpeta del script.
+    BUCKETS = _definir_buckets()
+    P0_DIR = MISSION_DIR / "config"
+    P0_JSON = P0_DIR / "p0_hPa.json"
 
 
 # Buckets de imágenes del pipeline. Cada entrada: (clave API, carpeta, sufijo).
@@ -142,18 +196,23 @@ def _configure(root: Path) -> None:
 #   ens_seg    -> entrega/ens_seg/<src>_b5.png            (post-vuelo, opcional)
 #   enhanced   -> entrega/enhanced/<src>_edsr.jpg         (post-vuelo, opcional)
 #   masks_*    -> entrega/masks/<src>_<fuente>.png        (consulta, opcional)
-BUCKETS = (
-    ("vis",            MISSION_DIR / "vis",       "_evid"),
-    ("high_res",       MISSION_DIR / "high_res",  ""),
-    ("full_res",       MISSION_DIR / "full_res",  ""),
-    ("thumb",          MISSION_DIR / "thumb",     ""),
-    ("ens_seg",        ENTREGA_DIR / "ens_seg",   "_b5"),
-    ("enhanced",       ENTREGA_DIR / "enhanced",  "_edsr"),
-    ("masks_terreno",  ENTREGA_DIR / "masks",     "_terreno"),
-    ("masks_dano2",    ENTREGA_DIR / "masks",     "_dano2"),
-    ("masks_flood",    ENTREGA_DIR / "masks",     "_flood"),
-    ("masks_vias",     ENTREGA_DIR / "masks",     "_vias"),
-)
+def _definir_buckets() -> tuple[tuple[str, Path, str], ...]:
+    """Buckets derivados de las rutas actuales de MISSION_DIR/ENTREGA_DIR."""
+    return (
+        ("vis",            MISSION_DIR / "vis",       "_evid"),
+        ("high_res",       MISSION_DIR / "high_res",  ""),
+        ("full_res",       MISSION_DIR / "full_res",  ""),
+        ("thumb",          MISSION_DIR / "thumb",     ""),
+        ("ens_seg",        ENTREGA_DIR / "ens_seg",   "_b5"),
+        ("enhanced",       ENTREGA_DIR / "enhanced",  "_edsr"),
+        ("masks_terreno",  ENTREGA_DIR / "masks",     "_terreno"),
+        ("masks_dano2",    ENTREGA_DIR / "masks",     "_dano2"),
+        ("masks_flood",    ENTREGA_DIR / "masks",     "_flood"),
+        ("masks_vias",     ENTREGA_DIR / "masks",     "_vias"),
+    )
+
+
+BUCKETS = _definir_buckets()
 
 _configure(ROOT)      # única fuente de verdad (ver la función más arriba)
 
@@ -161,6 +220,109 @@ _configure(ROOT)      # única fuente de verdad (ver la función más arriba)
 # persistida en /outputs/mission/config/p0_hPa.json.
 P0_DIR = MISSION_DIR / "config"
 P0_JSON = P0_DIR / "p0_hPa.json"
+
+# Consola de enlace en vivo: proxy stdlib a pi/web_telemetry.py. Si la consola
+# no está corriendo, devuelve ok=false y la tira muestra "sin enlace" sin
+# romper el resto de la estación.
+def _fetch_live(path: str, query: str = "") -> dict:
+    base = LIVE_URL.rstrip("/")
+    url = f"{base}{path}"
+    if query:
+        url = f"{url}?{query}"
+    try:
+        with urlopen(url, timeout=LIVE_TIMEOUT_S) as resp:
+            raw = resp.read()
+        data = json.loads(raw.decode("utf-8", "replace"))
+        if not isinstance(data, dict):
+            return {"ok": False, "error": "respuesta inesperada de web_telemetry"}
+        data.setdefault("ok", True)
+        return data
+    except (URLError, TimeoutError, OSError, ValueError) as exc:
+        return {"ok": False, "error": f"consola en vivo no disponible ({exc})"}
+
+
+def _post_live(path: str, payload: dict) -> dict:
+    """POST al puente serial de la consola (p. ej. /command)."""
+    base = LIVE_URL.rstrip("/")
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = Request(
+        f"{base}{path}",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=LIVE_TIMEOUT_S) as resp:
+            raw = resp.read()
+        data = json.loads(raw.decode("utf-8", "replace"))
+        if not isinstance(data, dict):
+            return {"ok": False, "error": "respuesta inesperada de web_telemetry"}
+        return data
+    except (URLError, TimeoutError, OSError, ValueError) as exc:
+        return {"ok": False, "error": f"consola en vivo no disponible ({exc})"}
+
+
+def _fetch_pi_status() -> dict:
+    """Proxy al /status de pi/servidor_vivo.py (bateria y GPS reales)."""
+    if not PI_URL:
+        return {"ok": False, "error": "estado de la Pi deshabilitado"}
+    url = PI_URL.rstrip("/") + "/status"
+    try:
+        with urlopen(url, timeout=PI_TIMEOUT_S) as resp:
+            raw = resp.read()
+        data = json.loads(raw.decode("utf-8", "replace"))
+        if not isinstance(data, dict):
+            return {"ok": False, "error": "respuesta inesperada de la Pi"}
+        data.setdefault("ok", True)
+        return data
+    except (URLError, TimeoutError, OSError, ValueError) as exc:
+        return {"ok": False, "error": f"Pi no disponible ({exc})"}
+
+
+def _gallery_items() -> list[dict]:
+    """Lista curada de imágenes de validación disponibles en el repo de vuelo."""
+    items: list[dict] = []
+    for rel, titulo, categoria, descripcion in GALLERY_ITEMS:
+        if (FLIGHT_ROOT / rel).is_file():
+            items.append({
+                "src": "/img-gallery/" + rel,
+                "titulo": titulo,
+                "categoria": categoria,
+                "descripcion": descripcion,
+            })
+    # Muestra de fuego real del dataset de entrenamiento (si está descargado).
+    fuego_dir = FLIGHT_ROOT / "dataset" / "fire_smoke" / "test" / "images"
+    if fuego_dir.is_dir():
+        for p in sorted(fuego_dir.glob("*.jpg"))[:2]:
+            rel = p.relative_to(FLIGHT_ROOT).as_posix()
+            items.append({
+                "src": "/img-gallery/" + rel,
+                "titulo": "Muestra de fuego real",
+                "categoria": "Fuego",
+                "descripcion": f"Frame del dataset de incendios: {p.name}",
+            })
+    return items
+
+
+def _resolve_gallery(relpath: str) -> Path | None:
+    """Resuelve una imagen de la galería solo dentro de las carpetas permitidas."""
+    base = FLIGHT_ROOT.resolve()
+    candidate = (base / unquote(relpath).replace("\\", "/")).resolve()
+    permitidas = [
+        (base / "outputs").resolve(),
+        (base / "docs" / "evidencia").resolve(),
+        (base / "dataset" / "fire_smoke" / "test" / "images").resolve(),
+    ]
+    if candidate.suffix.lower() not in IMG_EXTS:
+        return None
+    for p in permitidas:
+        try:
+            candidate.relative_to(p)
+            return candidate if candidate.is_file() else None
+        except ValueError:
+            continue
+    return None
+
 
 # Aseguramos mimetypes correctos aunque el sistema no los traiga registrados.
 mimetypes.add_type("image/jpeg", ".jpg")
@@ -313,6 +475,19 @@ def _to_number(field: str, raw: str):
         return None
 
 
+def _pressure_altitude(p_hpa: float, p0_hpa: float) -> float | None:
+    """Altitud barométrica relativa al QNH; None si los datos no son válidos."""
+    try:
+        p = float(p_hpa)
+        p0 = float(p0_hpa)
+        if p <= 0 or p0 <= 0:
+            return None
+        ratio = min(1.0, max(0.0, p / p0))
+        return 44330.0 * (1.0 - ratio ** (1.0 / 5.2558))
+    except (TypeError, ValueError):
+        return None
+
+
 def read_telemetry(path: Path | None = None) -> list[dict]:
     """
     Lee telemetry.csv y devuelve una lista de dicts normalizados.
@@ -358,6 +533,13 @@ def read_telemetry(path: Path | None = None) -> list[dict]:
         for k, v in clean.items():
             if k not in rec:
                 rec[k] = v
+
+        # Calibrar la altitud contra el QNH real de la estación. El CSV del TX
+        # puede venir calculado con 1013.25 hPa y quedar negativo en tierra.
+        calibrated = _pressure_altitude(rec.get("p_hpa"), get_p0_hPa())
+        if calibrated is not None:
+            rec["alt_raw_m"] = rec.get("alt_m")
+            rec["alt_m"] = round(max(0.0, calibrated), 1)
 
         # Identificador: si el CSV no trae src, se sintetiza por índice.
         if not rec.get("src"):
@@ -756,7 +938,14 @@ def build_mission_payload() -> dict:
                 pass
     if summary is not None and latest_p is not None:
         summary["pressure_bme280"] = round(latest_p, 2)
-    
+
+    # El resumen de altitud debe usar la misma calibración que los frames.
+    if summary is not None and frames:
+        alt_values = [fr["alt_m"] for fr in frames if fr.get("alt_m") is not None]
+        if alt_values:
+            summary["alt_max_m"] = round(max(alt_values), 1)
+            summary["alt_min_m"] = round(min(alt_values), 1)
+
     # inyectar altitud actual del MPU6050 (última muestra) al summary
     latest_alt = None
     for fr in frames:
@@ -1263,6 +1452,23 @@ class GroundStationHandler(BaseHTTPRequestHandler):
             path = path.rstrip("/")
 
         # ---- API -------------------------------------------------------- #
+        if path in ("/api/live", "/api/live/status", "/api/live/history"):
+            target = {
+                "/api/live": "/telemetry",
+                "/api/live/status": "/status",
+                "/api/live/history": "/history",
+            }[path]
+            self._send_json(_fetch_live(target, parsed.query))
+            return
+
+        if path == "/api/pi/status":
+            self._send_json(_fetch_pi_status())
+            return
+
+        if path == "/api/ai-gallery":
+            self._send_json({"ok": True, "items": _gallery_items()})
+            return
+
         if path == "/api/health":
             self._send_json({
                 "ok": True,
@@ -1364,6 +1570,17 @@ class GroundStationHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": f"endpoint desconocido: {path}"}, 404)
             return
 
+        # ---- Galería de validación (repo de vuelo) ---------------------- #
+        if path.startswith("/img-gallery/"):
+            rel = path[len("/img-gallery/"):]
+            target = _resolve_gallery(rel)
+            if target is None:
+                self._send_json({"ok": False, "error": "imagen no disponible",
+                                 "path": rel}, 404)
+                return
+            self._send_file(target, no_cache=True)
+            return
+
         # ---- Proxy de imágenes desde la raíz del proyecto ---------------- #
         if path.startswith("/img/"):
             rel = path[len("/img/"):]
@@ -1434,6 +1651,21 @@ class GroundStationHandler(BaseHTTPRequestHandler):
         if path == "/api/p0_hPa":
             self._handle_p0_hpa()
             return
+        if path == "/api/live/command":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except (TypeError, ValueError):
+                length = 0
+            raw = self.rfile.read(length) if length > 0 else b""
+            try:
+                payload = json.loads(raw.decode("utf-8", "replace")) if raw else {}
+                if not isinstance(payload, dict):
+                    raise ValueError("se esperaba un objeto JSON")
+            except (ValueError, TypeError):
+                self._send_json({"ok": False, "error": "JSON inválido"}, 400)
+                return
+            self._send_json(_post_live("/command", payload))
+            return
         if path.startswith("/api/"):
             self._send_json({"ok": False, "error": f"endpoint desconocido: {path}"}, 404)
             return
@@ -1469,6 +1701,7 @@ def banner(payload: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global FLIGHT_ROOT, CONSULTA_PYTHON, LIVE_URL, PI_URL
     ap = argparse.ArgumentParser(description="Estación terrena web · CanSat LB135")
     ap.add_argument("--host", default="127.0.0.1", help="interfaz a escuchar (default: 127.0.0.1)")
     ap.add_argument("--port", type=int, default=8000, help="puerto HTTP (default: 8000)")
@@ -1479,13 +1712,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--consulta-python", default=None,
                     help="intérprete para tools/consulta.py "
                          "(default: venv del repo de vuelo, si no el actual)")
+    ap.add_argument("--live-url", default=LIVE_URL,
+                    help="consola de enlace en vivo (default: http://127.0.0.1:8765)")
+    ap.add_argument("--pi-url", default=PI_URL,
+                    help="servidor de estado de la Pi (default: http://cansat.local:8080; "
+                         "vac��o = deshabilitado)")
     args = ap.parse_args(argv)
 
-    global FLIGHT_ROOT, CONSULTA_PYTHON
     if args.flight_root:
         FLIGHT_ROOT = Path(args.flight_root).resolve()
     if args.consulta_python:
         CONSULTA_PYTHON = args.consulta_python
+    if args.live_url:
+        LIVE_URL = args.live_url.rstrip("/")
+    PI_URL = (args.pi_url or "").rstrip("/")
 
     if args.root:
         # ARREGLADO: este bloque DUPLICABA a mano la definicion de todas las

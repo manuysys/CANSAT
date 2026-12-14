@@ -3,12 +3,24 @@
    Más apogeo y velocidad vertical para el tape/variómetro. */
 import type { Frame, Summary } from './types'
 
-export type PhaseId = 'sin-tlm' | 'ascenso' | 'descenso' | 'aterrizado' | 'post-vuelo'
+export type PhaseId = 'sin-tlm' | 'pre' | 'ascenso' | 'descenso' | 'aterrizado' | 'post-vuelo'
 
 export interface Phase {
   id: PhaseId
   label: string
   color: string
+}
+
+/** Fase declarada por el firmware por el enlace en vivo (pre/ascenso/...). */
+export function liveMissionPhase(fase: string | null | undefined): Phase | null {
+  const f = String(fase ?? '').trim().toLowerCase()
+  if (!f) return null
+  if (f === 'pre') return { id: 'pre', label: 'pre', color: '#6b7a8c' }
+  if (f === 'ascenso') return { id: 'ascenso', label: 'ascenso', color: '#3ddc84' }
+  if (f === 'descenso') return { id: 'descenso', label: 'descenso', color: '#5aa9e6' }
+  if (f === 'aterrizado') return { id: 'aterrizado', label: 'aterrizado', color: '#ffb020' }
+  if (f === 'post-vuelo') return { id: 'post-vuelo', label: 'post-vuelo', color: '#3f8fd1' }
+  return null
 }
 
 export function missionPhase(frames: Frame[], summary: Summary | null): Phase {

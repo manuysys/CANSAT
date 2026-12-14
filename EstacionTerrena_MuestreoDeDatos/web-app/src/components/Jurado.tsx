@@ -135,7 +135,7 @@ export function Jurado() {
                   <DescentScene />
                 </Suspense>
                 <span className="text-center font-mono text-[10.5px] text-muted-foreground">
-                  el CanSat 3D reproduce el descenso real: pulsá ▶ Descenso o arrastrá el scrubber de la vista Vuelo
+                  el CanSat 3D reproduce el descenso real: pulsá ▶ Descenso o arrastrá el scrubber de la vista En vivo
                 </span>
               </div>
             )}

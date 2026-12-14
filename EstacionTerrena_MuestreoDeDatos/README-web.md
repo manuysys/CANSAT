@@ -1,16 +1,16 @@
 # 🛰️ Estación Terrena Web — CanSat LB135
 
-Visualización de la misión recuperada post-vuelo. Dos frontends para el mismo
-backend y el mismo contrato de datos:
+Estación en vivo (3D + enlace RX) y análisis de la misión recuperada. Dos
+frontends para el mismo backend y el mismo contrato de datos:
 
 | Frontend | Ruta | Stack | Estado |
 |---|---|---|---|
 | **v4 (principal)** | `web-app/` | Vite + React + TypeScript + Tailwind v4 + shadcn/ui + Motion + Recharts + driver.js + zustand + **three.js/@react-three/fiber + GSAP** | activo |
 | v2/v3 (legacy) | `web/` | HTML + CSS + JS vanilla, sin build | fallback |
 
-El backend **no se tocó** para el rebuild: `web_server.py` sirve la API y los
-estáticos, y ahora elige raíz automáticamente: **`web-app/dist/` si existe,
-si no `web/`** (único cambio, más el flag `--root` que ya existía).
+`web_server.py` sirve la API y los estáticos, elige raíz automáticamente
+(**`web-app/dist/` si existe, si no `web/`**) y proxea la consola de enlace en
+`/api/live` para que la pestaña **En vivo** use un solo origen.
 
 ---
 
@@ -36,7 +36,7 @@ cd web-app && npm run dev            # terminal 2, puerto 5173 con proxy /api y 
 
 | Feature | Implementación |
 |---|---|
-| Tabs Vuelo / Post-vuelo / Informe | shadcn `Tabs` + indicador `layoutId="tab-pill"` (Motion) + crossfade 200 ms con `AnimatePresence mode="wait"` |
+| Tabs En vivo / Análisis / Post-vuelo / Informe | shadcn `Tabs` + indicador `layoutId="tab-pill"` (Motion) + crossfade 200 ms con `AnimatePresence mode="wait"` |
 | KPIs con count-up | shadcn `Card` + `useMotionValue` + `useSpring` + `useTransform`; entrada staggered (`staggerChildren: 0.07`) |
 | Curva daño vs altitud (X invertido 250→0) | Recharts `LineChart` + dots propios clickeables con anillo pulsante (`alert-ping`) en alertas |
 | Donut de veredictos | Recharts `PieChart` animado |
@@ -95,6 +95,9 @@ sin error; sin `telemetry.csv` la app queda en estados vacíos con el dot ámbar
 | `GET /api/samples` | Campos por frame del JSONL que **no** están en el CSV (incertidumbre, `ms_seg/ms_dmg/ms_total`, `nodata_pct`) + agregados del panel de Muestreo |
 | `GET /api/consulta?q=…&poly=…` | **Consulta Terrestre**: consultas simbólicas sobre las máscaras de clase (área, conteo con buffer, fracción de longitud, distancia, existencia y personas con posición desde `telemetry.jsonl`). `poly` es un polígono `[[lon,lat],…]` opcional |
 | `GET /api/events` | **SSE**: push al instante cuando cambian `telemetry.csv` o `summary.json` (el polling de 3 s queda de red) |
+| `GET /api/live` | Última telemetría cruda del RX LoRa (proxy a `pi/web_telemetry.py`) |
+| `GET /api/live/status` | Estado del puerto serie, paquetes y evento de vuelo |
+| `GET /api/live/history` | Historial de paquetes de la consola de enlace |
 | `GET /api/summary` · `GET /api/health` | contrato crudo · estado del servidor |
 | `GET /api/satellite?lat=&lon=&span_m=` | **Capa satelital OPCIONAL** (ESRI World Imagery, sin API key): mosaico 2×2 cacheado en `outputs/satellite/`. Offline-safe: la primera vez requiere red, después sirve de caché; sin red devuelve `ok=false` |
 | `GET /img/<relpath>` | Proxy de imágenes sin caché (vuelos live) |
@@ -147,6 +150,39 @@ python tools/vivo_pi.py --once         # una pasada (verificación)
   `summary.json` viejo) para que el panel no mezcle vuelos.
 - Sin `summary.json` (vuelo recién capturado, sin post-vuelo) la web muestra
   los frames igual; el resumen aparece cuando la PC corre `post_flight.py`.
+
+### Pestaña En vivo (3D + RX LoRa)
+
+La pestaña **En vivo** concentra el modelo 3D del CanSat y una tira con el
+último paquete del receptor: altitud, presión, temperatura, humedad, RSSI/SNR,
+paquete, coordenadas, evento de vuelo y salud de la Pi. El 3D sigue los frames
+procesados que llegan por el pull de la Pi; la tira sigue el enlace crudo del
+RX a 1 Hz. No son la misma fuente: el pipeline puede tardar ~6 s/frame y el
+enlace llega cada segundo. Si todavía no hay frames, el 3D muestra una tarjeta
+de espera con los valores reales del RX en vez de una escena vacía; en pantallas
+chicas se ocultan las coordenadas largas y los atajos de teclado.
+
+Las demás pestañas (**Análisis**, **Post-vuelo**, **Informe**) quedan para la
+IA de imagen, las máscaras, el daño y el informe imprimible.
+
+La consola de enlace se levanta en la PC, con la RX Heltec en el puerto USB:
+
+```bash
+# terminal 1 (desde la raíz CANSAT): consola de enlace (API en :8765)
+python cansat_seg_poc/pi/web_telemetry.py --com auto --port 8765
+
+# terminal 2 (desde EstacionTerrena_MuestreoDeDatos):
+# estación (proxea /api/live, no hace falta CORS)
+python web_server.py --port 8000
+```
+
+Abrir `http://localhost:8000`. Si la RX no está conectada, la tira muestra
+`SIN PUERTO`/`SIN ENLACE` y el resto de la estación sigue funcionando. Si la
+consola usa otro puerto, pasar `--live-url http://127.0.0.1:8766`.
+
+La tira **no** requiere el pull de la Pi; para que además se actualicen las
+fotos/3D, usar `pi/servidor_vivo.py` + `tools/vivo_pi.py` como se explica
+arriba. La página básica `:8765` queda como consola técnica de respaldo.
 
 ### Contexto satelital opcional (V11 4.5)
 

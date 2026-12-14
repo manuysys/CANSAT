@@ -105,6 +105,9 @@ class Packet:
     gy: float = 0.0         # giroscopio eje Y  (°/s)
     gz: float = 0.0         # giroscopio eje Z  (°/s)
     euler: dict[str, float | None] | None = None
+    # Opcionales agregados al final por el firmware de vuelo (v2 extendido):
+    vbat: float | None = None        # bateria de la Heltec (V)
+    gps_fix: bool | None = None      # True = lat/lon reales; False = simulados
     version: int = VERSION
     # Metadatos que NO viajan por radio; los agrega el receptor.
     rx_wall: str | None = None
@@ -351,6 +354,19 @@ def parse(line: str) -> Packet | None:
                 except (ValueError, TypeError):
                     pass
 
+            # Extras opcionales del firmware nuevo: vbat, gps_fix.
+            # Se leen solo si el euler vino expandido (3 campos), que es el
+            # formato que emite el firmware de vuelo actual.
+            vbat_out: float | None = None
+            gps_fix_out: bool | None = None
+            if n >= 31:
+                vbat_crudo = _f(parts[29], -1.0)
+                if 2.0 <= vbat_crudo <= 5.5:
+                    vbat_out = vbat_crudo
+                gps_crudo = _i(parts[30], -1)
+                if gps_crudo in (0, 1):
+                    gps_fix_out = bool(gps_crudo)
+
             return Packet(
                 version=VERSION,
                 pkt=pkt_i,
@@ -378,6 +394,8 @@ def parse(line: str) -> Packet | None:
                 gy=gy_f,
                 gz=gz_f,
                 euler=euler_out,
+                vbat=vbat_out,
+                gps_fix=gps_fix_out,
                 checksum_ok=cs_ok,
                 raw=line.rstrip(),
             )
@@ -433,7 +451,49 @@ def parse(line: str) -> Packet | None:
 
 #: Eventos de vuelo que el firmware emite como línea debug (fuera del
 #: contrato de radio: ver decisión `mpu-fuera-contrato`).
-EVENTOS: tuple[str, ...] = ("despegue", "aterrizaje")
+EVENTOS: tuple[str, ...] = ("despegue", "apogeo", "aterrizaje")
+
+
+def parse_fase(line: str) -> str | None:
+    """Parsea la fase de vuelo que emite el firmware.
+
+    ``# FASE ASCENSO`` → ``"ascenso"``. Fuera del contrato de radio.
+    """
+    s = line.strip().upper()
+    if not s.startswith("# FASE"):
+        return None
+    partes = s.lstrip("#").split()
+    if len(partes) < 2:
+        return None
+    fase = partes[1].lower()
+    if fase not in ("pre", "ascenso", "descenso", "aterrizado"):
+        return None
+    return fase
+
+
+def parse_power(line: str) -> dict[str, Any] | None:
+    """Parsea la fuente de energía que reporta el firmware.
+
+    ``# POWER source=usb vbat=4.07`` → ``{"source": "usb", "vbat": 4.07}``.
+    ``source`` puede ser ``usb``, ``battery`` o ``unknown``.
+    """
+    s = line.strip()
+    if not s.upper().startswith("# POWER"):
+        return None
+    out: dict[str, Any] = {}
+    for parte in s.replace("#", " ").split():
+        if "=" not in parte:
+            continue
+        k, _, v = parte.partition("=")
+        k = k.lower()
+        if k == "source" and v.lower() in ("usb", "battery", "unknown"):
+            out["source"] = v.lower()
+        elif k == "vbat":
+            try:
+                out["vbat"] = round(float(v), 2)
+            except ValueError:
+                pass
+    return out or None
 
 
 def parse_vbat(line: str) -> dict[str, float] | None:
@@ -448,13 +508,21 @@ def parse_vbat(line: str) -> dict[str, float] | None:
     s = line.strip()
     if not s.upper().startswith("# VBAT"):
         return None
-    for parte in s.split():
+    # La linea de arranque tiene DOS voltajes:
+    #   # VBAT: ctrl=0 -> 0.00 V | ctrl=1 -> 4.37 V
+    # Nos quedamos con el ultimo valor plausible (el control correcto es el
+    # que da una bateria real). Descartar 0.01 V evita que una linea basura
+    # deje la estacion mostrando "VBAT 0.01 V" para siempre.
+    plausible: list[float] = []
+    for parte in s.replace("|", " ").split():
         try:
             v = float(parte)
         except ValueError:
             continue
-        if 0.0 <= v <= 6.0:
-            return {"v": round(v, 2)}
+        if 2.0 <= v <= 5.5:
+            plausible.append(v)
+    if plausible:
+        return {"v": round(plausible[-1], 2)}
     return None
 
 
@@ -491,6 +559,8 @@ def parse_event(line: str) -> dict[str, Any] | None:
     Parsea una línea debug de evento de vuelo (U3, MPU6050 en la Heltec)::
 
         # EVENTO DESPEGUE t_ms=12345
+        # EVENTO APOGEO t_ms=12345
+        # EVENTO ATERRIZAJE t_ms=12345
 
     Devuelve ``{"evento": "despegue", "t_ms": 12345}`` (``t_ms`` puede ser
     ``None``) o ``None`` si la línea no es un evento conocido.
@@ -517,6 +587,35 @@ def parse_event(line: str) -> dict[str, Any] | None:
 # ══════════════════════════════════════════════════════════════════════ #
 #  Atmosfera
 # ══════════════════════════════════════════════════════════════════════ #
+def parse_gps_dbg(line: str) -> dict[str, Any] | None:
+    """Parsea la linea debug del GPS del TX::
+
+        # GPS fix=0 n=0
+        # GPS fix=1 n=42 lat=-34.12345 lon=-58.12345
+
+    Devuelve ``{"fix": bool, "n": int, "lat": ..., "lon": ...}`` o ``None``.
+    """
+    s = line.strip()
+    if not s.startswith("#") or "GPS" not in s.upper():
+        return None
+    out: dict[str, Any] = {}
+    for parte in s.replace("#", " ").split():
+        if "=" not in parte:
+            continue
+        k, _, v = parte.partition("=")
+        k = k.lower()
+        try:
+            if k == "fix":
+                out["fix"] = bool(int(v))
+            elif k == "n":
+                out["n"] = int(v)
+            elif k in ("lat", "lon"):
+                out[k] = float(v)
+        except ValueError:
+            continue
+    return out if "fix" in out else None
+
+
 def sim_atmo(t: float, apogee: float = 250.0, speed: float = 3.0) -> tuple[float, float, float]:
     """
     Perfil del DPD: eyección ~250 m, descenso 2-4 m/s bajo paracaídas.
@@ -564,7 +663,8 @@ def read_uart_state(path: str | Path, max_age_s: float = 10.0) -> dict | None:
     Última lectura fresca que dejó ``uart_listener.py`` en ``--state``.
 
     Devuelve un dict ``{"p_hPa", "temp_C", "lat", "lon", "hum_pct",
-    "evento", "evento_ms"}`` (el evento puede ser ``None``) o ``None`` si el
+    "evento", "evento_ms", "gx", "gy", "gz", "euler", "alt_mpu6050"}``
+    (el evento y la altitud del MPU pueden ser ``None``) o ``None`` si el
     archivo no existe, está corrupto o es más viejo que ``max_age_s``.
 
     ⚠ Antes este archivo lo escribía el listener y **nadie lo leía**: el
@@ -601,12 +701,34 @@ def read_uart_state(path: str | Path, max_age_s: float = 10.0) -> dict | None:
         lat = lon = 0.0
     if math.isnan(hum) or not (0.0 <= hum <= 100.0):
         hum = 0.0
+    # alt_mpu6050: el listener la escribe, pero antes no se propagaba al
+    # pipeline y la columna del CSV quedaba siempre vacía.
+    alt_mpu = data.get("alt_mpu6050")
+    try:
+        alt_mpu = float(alt_mpu) if alt_mpu is not None else None
+    except (TypeError, ValueError):
+        alt_mpu = None
     return {
         "p_hPa": p_hpa, "temp_C": temp, "lat": lat, "lon": lon,
         "hum_pct": hum, "evento": evento, "evento_ms": evento_ms,
+        # Bateria y GPS (debug del TX, propagados por uart_listener).
+        "vbat_v": (float(data.get("vbat_v"))
+                   if data.get("vbat_v") is not None else None),
+        "vbat_src": (str(data.get("vbat_src")).lower()
+                     if data.get("vbat_src") in ("usb", "battery", "unknown")
+                     else None),
+        "fase": (str(data.get("fase")).lower()
+                 if data.get("fase") in
+                 ("pre", "ascenso", "descenso", "aterrizado")
+                 else None),
+        "gps_fix": (bool(data.get("gps_fix"))
+                    if data.get("gps_fix") is not None else None),
+        "gps_n": (int(data.get("gps_n"))
+                  if data.get("gps_n") is not None else None),
         # MPU6050: giroscopio (°/s) y euler integrado (grados)
         "gx": float(data.get("gx") or 0.0),
         "gy": float(data.get("gy") or 0.0),
         "gz": float(data.get("gz") or 0.0),
         "euler": data.get("euler"),
+        "alt_mpu6050": alt_mpu,
     }

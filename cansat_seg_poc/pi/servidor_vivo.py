@@ -67,6 +67,18 @@ def _salud() -> dict | None:
         return None
 
 
+def _uart_estado(mission: Path) -> dict | None:
+    """Estado del listener UART (bateria, GPS, evento y actitud)."""
+    p = mission.parent / "uart_state.json"
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    keys = ("vbat_v", "vbat_src", "fase", "gps_fix", "gps_n",
+            "evento", "evento_ms", "gx", "gy", "gz", "euler", "rx_wall")
+    return {k: data.get(k) for k in keys if k in data}
+
+
 def _ultimo_paquete(mission: Path) -> dict | None:
     """Última línea del JSONL (veredicto/personas/temp) para el status."""
     jl = mission / "telemetry.jsonl"
@@ -120,6 +132,7 @@ def status(base: Path) -> dict:
         "ultimo": _ultimo_paquete(mission),
         "archivos": archivos,
         "vis": vis,
+        "uart": _uart_estado(mission),
     }
 
 

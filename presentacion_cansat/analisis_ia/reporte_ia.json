@@ -1,0 +1,85 @@
+{
+  "titulo": "An?lisis IA de una imagen a?rea externa",
+  "imagen": {
+    "archivo": "entrada.jpg",
+    "fuente": "otro grupo / frame a?reo",
+    "no_es_mision": true
+  },
+  "modelos": {
+    "deteccion": "YOLOv8n VisDrone (yolov8n_visdrone.pt)",
+    "terreno": "cansat_seg_terrain_v2.onnx",
+    "dano_principal": "cansat_damage3_mobilenetv2.onnx",
+    "dano_two_stage": "cansat_damage_v3_bal_ep6.onnx",
+    "flood": "cansat_flood_specialist_224.onnx",
+    "fuego_humo": "cansat_fire_smoke.onnx",
+    "severidad": "cansat_severity.onnx"
+  },
+  "parametros": {
+    "perfil": "completo",
+    "color_norm": true,
+    "img_size_terreno": 320,
+    "umbral_dano_principal_pct": 10.0,
+    "umbral_dano_two_stage_pct": 3.7,
+    "deteccion_conf": [
+      0.2,
+      0.35
+    ],
+    "deteccion_imgsz": 1280,
+    "nms": "modelo",
+    "nota": "Los datos de altitud/presi?n/temperatura del JSONL son defaults del modo --image; no son telemetr?a de esta foto."
+  },
+  "deteccion": [
+    {
+      "conf": 0.2,
+      "personas": 2,
+      "vehiculos": 7,
+      "archivo": "deteccion_conf_020.jpg"
+    },
+    {
+      "conf": 0.35,
+      "personas": 0,
+      "vehiculos": 6,
+      "archivo": "deteccion_conf_035.jpg"
+    }
+  ],
+  "segmentacion": {
+    "vegetation": 0.0,
+    "building": 52.4,
+    "water": 0.0,
+    "bare_ground": 45.5,
+    "other": 2.0
+  },
+  "da?o": {
+    "principal_pct": 32.3,
+    "two_stage_pct": 11.8,
+    "area_m2": 17198,
+    "colapso_pct": 0.0
+  },
+  "fuego_humo": {
+    "fire_pct": 1.1,
+    "smoke_pct": 0.0,
+    "diag": "INCENDIO"
+  },
+  "ambiente": {
+    "haze_pct": 98.17,
+    "stress_idx": 75.0,
+    "usi": 524.17
+  },
+  "ood": {
+    "flag": true,
+    "score": 1.587,
+    "referencia": "LoveDA Val (Rural+Urban)"
+  },
+  "advertencias": [
+    "El pipeline marca OOD (fuera de distribuci?n) y bruma densa; la segmentaci?n y el diagn?stico de incendio no son confiables en esta imagen.",
+    "La foto no pertenece a la misi?n; no debe usarse como evidencia de vuelo.",
+    "Las dos personas detectadas a conf 0.20 desaparecen a conf 0.35; revisar manualmente."
+  ],
+  "archivos": {
+    "reporte": "reporte_ia.png",
+    "deteccion_020": "deteccion_conf_020.jpg",
+    "deteccion_035": "deteccion_conf_035.jpg",
+    "segmentacion": "segmentacion_pipeline.jpg",
+    "deteccion_json": "deteccion.json"
+  }
+}

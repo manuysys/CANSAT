@@ -1,0 +1,202 @@
+{
+  "imagen": "IMAGEN_ANALISIS_IA.jpeg",
+  "modelo": "yolov8n_visdrone.pt",
+  "persona_ids": [
+    0,
+    1
+  ],
+  "vehiculo_ids": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8
+  ],
+  "runs": [
+    {
+      "conf": 0.2,
+      "imgsz": 1280,
+      "personas": 2,
+      "vehiculos": 7,
+      "detecciones": [
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.834,
+          "xyxy": [
+            1098,
+            206,
+            1158,
+            237
+          ]
+        },
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.7942,
+          "xyxy": [
+            1572,
+            751,
+            1601,
+            809
+          ]
+        },
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.6835,
+          "xyxy": [
+            1117,
+            138,
+            1161,
+            169
+          ]
+        },
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.6735,
+          "xyxy": [
+            1025,
+            79,
+            1081,
+            116
+          ]
+        },
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.6274,
+          "xyxy": [
+            1114,
+            475,
+            1153,
+            507
+          ]
+        },
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.6086,
+          "xyxy": [
+            1577,
+            670,
+            1608,
+            738
+          ]
+        },
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.3028,
+          "xyxy": [
+            951,
+            131,
+            979,
+            188
+          ]
+        },
+        {
+          "tipo": "persona",
+          "clase": "pedestrian",
+          "conf": 0.231,
+          "xyxy": [
+            1759,
+            617,
+            1772,
+            628
+          ]
+        },
+        {
+          "tipo": "persona",
+          "clase": "pedestrian",
+          "conf": 0.2061,
+          "xyxy": [
+            1845,
+            558,
+            1861,
+            569
+          ]
+        }
+      ],
+      "salida": "deteccion_conf_020.jpg"
+    },
+    {
+      "conf": 0.35,
+      "imgsz": 1280,
+      "personas": 0,
+      "vehiculos": 6,
+      "detecciones": [
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.834,
+          "xyxy": [
+            1098,
+            206,
+            1158,
+            237
+          ]
+        },
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.7942,
+          "xyxy": [
+            1572,
+            751,
+            1601,
+            809
+          ]
+        },
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.6835,
+          "xyxy": [
+            1117,
+            138,
+            1161,
+            169
+          ]
+        },
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.6735,
+          "xyxy": [
+            1025,
+            79,
+            1081,
+            116
+          ]
+        },
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.6274,
+          "xyxy": [
+            1114,
+            475,
+            1153,
+            507
+          ]
+        },
+        {
+          "tipo": "vehiculo",
+          "clase": "car",
+          "conf": 0.6086,
+          "xyxy": [
+            1577,
+            670,
+            1608,
+            738
+          ]
+        }
+      ],
+      "salida": "deteccion_conf_035.jpg"
+    }
+  ]
+}

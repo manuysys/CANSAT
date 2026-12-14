@@ -39,7 +39,7 @@ export function useFeed(): void {
     void load()
     const id = window.setInterval(() => {
       if (useMission.getState().auto && !document.hidden) void load()
-    }, 3000)
+    }, 1000)
     // Push SSE: sincroniza al instante cuando el pipeline escribe; el
     // interval de 3 s queda como red de seguridad (y para navegadores sin SSE).
     let es: EventSource | null = null

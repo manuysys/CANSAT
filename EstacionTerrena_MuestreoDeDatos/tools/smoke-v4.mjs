@@ -91,6 +91,14 @@ async function skipCutscene(pg) {
   }
 }
 
+/* La app abre en En vivo. Las tarjetas de frames están en Análisis. */
+async function goAnalysis(pg) {
+  await skipCutscene(pg);
+  await pg.getByRole('tab', { name: /An.{0,2}lisis/i }).first()
+    .click({ timeout: 10000 });
+  await pg.waitForSelector('[data-card-src]', { timeout: 15000 });
+}
+
 // ── Contexto 1: app completa ──
 const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true });
 const page = await ctx.newPage();
@@ -99,9 +107,8 @@ page.on('console', m => { const t = m.type(); if ((t === 'error' || t === 'warni
 page.on('pageerror', e => problems.push('pageerror: ' + e.message.slice(0, 160)));
 page.on('requestfailed', r => problems.push('reqfail: ' + r.url().slice(0, 120)));
 
-await page.goto(BASE, { waitUntil: 'networkidle' });
-await page.waitForSelector('[data-card-src]');
-await skipCutscene(page);
+await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+await goAnalysis(page);
 await page.waitForSelector('.driver-popover', { timeout: 9000 });
 
 // Tour de primera vez
@@ -111,8 +118,8 @@ await page.locator('.driver-popover button', { hasText: 'Saltar' }).click().catc
 await page.waitForTimeout(500);
 check((await page.locator('.driver-popover').count()) === 0, 'tour cerrado');
 check(await page.evaluate(() => localStorage.getItem('lb135-tour-v4') === '1'), 'tour marcado como hecho en localStorage');
-await page.reload({ waitUntil: 'networkidle' });
-await page.waitForSelector('[data-card-src]');
+await page.reload({ waitUntil: 'domcontentloaded' });
+await goAnalysis(page);
 await page.waitForTimeout(500);
 check((await page.locator('.driver-popover').count()) === 0, 'tour NO reaparece tras reload');
 
@@ -360,8 +367,8 @@ const ctx2 = await browser.newContext({ viewport: { width: 1366, height: 768 } }
 const page2 = await ctx2.newPage();
 page2.on('pageerror', e => problems.push('page2 pageerror: ' + e.message.slice(0, 120)));
 page2.on('console', m => { if (m.type() === 'error') problems.push('page2 consola: ' + m.text().slice(0, 110) + ' @ ' + ((m.location().url || '').slice(-70))); });
-await page2.goto('http://localhost:8004', { waitUntil: 'networkidle' });
-await page2.waitForSelector('[data-card-src]');
+await page2.goto('http://localhost:8004', { waitUntil: 'domcontentloaded' });
+await goAnalysis(page2);
 await skipCutscene(page2);
 await page2.waitForSelector('.driver-popover', { timeout: 9000 }).catch(() => {});
 await page2.locator('.driver-popover button', { hasText: 'Saltar' }).click().catch(() => {});
